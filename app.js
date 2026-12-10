@@ -1,0 +1,353 @@
+/* ABD Analiz Merkezi — PWA (GitHub Pages + Telegram Mini App) · Faz 4
+ * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
+ * Depolama: API adresi + cihaz anahtarı (localStorage), oturum (sessionStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
+'use strict';
+const APPV = '16.4.0';
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const isN = x => typeof x === 'number' && isFinite(x);
+const fg = (x, d = 0) => { if (!isN(x)) return '–'; const p = Math.abs(x).toFixed(d).split('.'); return (x < 0 && +p.join('.') !== 0 ? '-' : '') + p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (p[1] ? ',' + p[1] : ''); };
+const usd = (x, d = 0) => isN(x) ? (x < 0 ? '-' : '') + '$' + fg(Math.abs(x), d) : '–';
+const usdS = (x, d = 0) => isN(x) ? (x >= 0 ? '+' : '-') + '$' + fg(Math.abs(x), d) : '–';
+const tl = (x, d = 0) => isN(x) ? fg(x, d) + ' TL' : '–';
+const tlS = (x) => isN(x) ? (x >= 0 ? '+' : '-') + fg(Math.abs(x), 0) + ' TL' : '–';
+const pct = (x, d = 1) => isN(x) ? (x > 0 ? '+' : '') + fg(x, d) + '%' : '–';
+const cls = x => isN(x) ? (x > 0 ? 'pos' : x < 0 ? 'neg' : '') : '';
+const dmy = s => /^\d{4}-\d{2}-\d{2}/.test(String(s)) ? String(s).slice(8, 10) + '.' + String(s).slice(5, 7) + '.' + String(s).slice(0, 4) : String(s || '');
+const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+const TG = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData ? window.Telegram.WebApp : null;
+const ST = {
+  get api() { return localStorage.getItem('api') || ''; }, set api(v) { localStorage.setItem('api', v); },
+  get dk() { return localStorage.getItem('dk') || ''; }, set dk(v) { v ? localStorage.setItem('dk', v) : localStorage.removeItem('dk'); },
+  get tok() { const u = +sessionStorage.getItem('until') || 0; return u > Date.now() ? sessionStorage.getItem('tok') : ''; },
+  setTok(t, u) { sessionStorage.setItem('tok', t); sessionStorage.setItem('until', String(u)); },
+  clearTok() { sessionStorage.removeItem('tok'); sessionStorage.removeItem('until'); }
+};
+const theme = t => { document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); const m = $('meta[name=theme-color]'); if (m) m.content = t === 'light' ? '#F2F3F7' : '#0F1218'; };
+theme(localStorage.getItem('theme') || (TG && TG.colorScheme === 'light' ? 'light' : 'dark'));
+function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 3200); }
+/* ---------- API ---------- */
+async function call(op, body, opt) {
+  opt = opt || {};
+  if (!ST.api) throw new Error('API adresi yok');
+  const payload = Object.assign({app: 'ABD', op, tok: ST.tok}, body || {});
+  let r;
+  try { r = await fetch(ST.api, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(payload), redirect: 'follow'}); }
+  catch (e) { throw new Error('Bağlantı yok'); }
+  let j; try { j = await r.json(); } catch (e) { throw new Error('Sunucu yanıtı okunamadı (web uygulaması dağıtımını kontrol edin)'); }
+  if (!j.ok && j.code === 'OTURUM' && !opt.noLock) { ST.clearTok(); showPin(); }
+  return j;
+}
+async function read(op, body) {
+  const key = 'c_' + op + (body && body.t ? '_' + body.t : '');
+  try { const j = await call(op, body); if (j.ok) { try { localStorage.setItem(key, JSON.stringify(j)); } catch (e) {} return j; } return j; }
+  catch (e) { const c = localStorage.getItem(key); if (c) { const j = JSON.parse(c); j._offline = true; return j; } throw e; }
+}
+function cached(op, t) { try { return JSON.parse(localStorage.getItem('c_' + op + (t ? '_' + t : '')) || 'null'); } catch (e) { return null; } }
+/* ---------- Kimlik ---------- */
+function parseLink(s) {
+  try { const u = new URL(String(s).trim()); const api = u.searchParams.get('api') || ''; const m = /pair=([A-Za-z0-9]+)/.exec(u.hash || ''); return {api, code: m ? m[1].toUpperCase() : ''}; } catch (e) { return {}; }
+}
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const devName = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : TG ? 'Telegram' : 'Bilgisayar';
+function boot() {
+  const q = new URL(location.href); const qa = q.searchParams.get('api'); if (qa) ST.api = qa;
+  const L = parseLink(location.href);
+  if (TG) { try { TG.ready(); TG.expand(); } catch (e) {} }
+  if (!ST.api) return showSetup();
+  if (L.code && !ST.dk && !TG) {
+    if (isIOS() && !standalone()) return showIosInstall(location.href, L.code);
+    return showPin({mode: 'pair', code: L.code});
+  }
+  if (!ST.dk && !TG) return showSetup();
+  if (!ST.tok) return showPin({mode: 'login'});
+  start();
+}
+function shell(html) { $('#app').innerHTML = html; $('#tabs').style.display = 'none'; }
+function showSetup() {
+  shell(`<div class="pin"><h1>ABD Analiz Merkezi</h1><p>Eşleme gerekli. Sheets'te <b>menü › 📱 Uygulama eşle</b> ile aldığınız bağlantıyı aşağıya yapıştırın.</p>
+  <textarea id="lnk" rows="4" placeholder="https://…?api=…#pair=…"></textarea><div class="btns" style="width:100%"><button class="btn sec" id="paste">Panodan yapıştır</button><button class="btn" id="go" style="flex:1">Devam</button></div>
+  <p class="hint">Telegram'dan açıyorsanız sohbetteki "📱 Uygulama" düğmesini kullanın.</p></div>`);
+  $('#paste').onclick = async () => { try { $('#lnk').value = await navigator.clipboard.readText(); } catch (e) { toast('Pano okunamadı — uzun basıp yapıştırın'); } };
+  $('#go').onclick = () => { const L = parseLink($('#lnk').value); if (!L.api || !L.code) return toast('Bağlantı tanınmadı'); ST.api = L.api; showPin({mode: 'pair', code: L.code}); };
+}
+function showIosInstall(link, code) {
+  shell(`<div class="pin"><h1>Önce ana ekrana ekleyin</h1><p>iPhone'da ana ekran uygulaması Safari'den ayrı bir depolama kullanır. Eşlemeyi uygulamanın içinde yapın:</p>
+  <div class="card" style="text-align:left;width:100%;max-width:360px"><div class="kv"><span>1</span><span>Aşağıdaki düğmeyle bağlantıyı kopyalayın</span></div><div class="kv"><span>2</span><span>Paylaş › <b>Ana Ekrana Ekle</b></span></div>
+  <div class="kv"><span>3</span><span>Ana ekrandaki simgeden açıp <b>Panodan yapıştır</b></span></div></div>
+  <div class="btns" style="width:100%;max-width:360px"><button class="btn full" id="cp">Bağlantıyı kopyala</button><button class="btn sec full" id="here">Safari'de devam et</button></div></div>`);
+  $('#cp').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Kopyalandı (kod ' + code + ', 15 dk geçerli)'); } catch (e) { toast('Kopyalanamadı'); } };
+  $('#here').onclick = () => showPin({mode: 'pair', code});
+}
+function showPin(o) {
+  o = o || {mode: 'login'};
+  const pair = o.mode === 'pair';
+  shell(`<div class="pin"><h1>${pair ? 'Cihazı eşle' : 'PIN'}</h1><p>${pair ? 'İlk eşlemede 6 haneli bir PIN belirleyin; önceden belirlediyseniz aynı PIN\'i girin.' : TG ? 'Telegram kimliğiniz doğrulandı. PIN\'inizi girin (ilk kez ise yeni PIN belirleyin).' : 'Oturum için 6 haneli PIN\'inizi girin.'}</p>
+  <div class="dots">${'<i></i>'.repeat(6)}</div><div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-n="${n}">${n}</button>`).join('')}<button class="x" data-n="c">Temizle</button><button data-n="0">0</button><button class="x" data-n="b">⌫</button></div>
+  <p class="hint" id="msg"></p></div>`);
+  let pin = '';
+  const dots = () => document.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('f', i < pin.length));
+  document.querySelectorAll('.pad button').forEach(b => b.onclick = async () => {
+    const n = b.dataset.n; if (n === 'c') pin = ''; else if (n === 'b') pin = pin.slice(0, -1); else if (pin.length < 6) pin += n; dots();
+    if (pin.length !== 6) return;
+    $('#msg').innerHTML = '<span class="spin"></span>';
+    try {
+      let j;
+      if (pair) { j = await call('pair', {code: o.code, pin, name: devName()}, {noLock: true}); if (j.ok) { ST.dk = j.data.dk; history.replaceState(null, '', location.pathname + '?api=' + encodeURIComponent(ST.api)); } }
+      if (!pair || (j && j.ok)) j = await call('login', TG ? {tg: TG.initData, pin} : {dk: ST.dk, pin}, {noLock: true});
+      if (!j.ok) { pin = ''; dots(); $('#msg').textContent = j.err || 'Hata'; if (j.code === 'CIHAZ') { ST.dk = ''; setTimeout(showSetup, 1500); } return; }
+      ST.setTok(j.data.tok, j.data.until); start();
+    } catch (e) { pin = ''; dots(); $('#msg').textContent = e.message; }
+  });
+}
+/* ---------- Gezinme (K10: 5 alt sekme) ---------- */
+const ICON = {
+  pano: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
+  port: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>',
+  firsat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>',
+  hisse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
+};
+const TABS = [['pano', 'Pano'], ['port', 'Portföy'], ['firsat', 'Fırsatlar'], ['hisse', 'Hisse'], ['more', 'Daha Fazla']];
+function start() {
+  $('#tabs').innerHTML = TABS.map(t => `<a href="#/${t[0]}" data-t="${t[0]}">${ICON[t[0]]}${t[1]}</a>`).join(''); $('#tabs').style.display = 'flex';
+  if (TG) { try { TG.BackButton.onClick(() => history.back()); } catch (e) {} }
+  window.onhashchange = route; route();
+  setTimeout(() => read('sys').catch(() => {}), 1500);   /* kurum listesi ve ayarlar önceden gelsin (işlem formu için) */
+}
+function route() {
+  const h = (location.hash || '#/pano').slice(2).split('/'), tab = h[0] || 'pano';
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab));
+  if (TG) { try { h.length > 1 ? TG.BackButton.show() : TG.BackButton.hide(); } catch (e) {} }
+  window.scrollTo(0, 0);
+  const F = {pano: vPano, port: vPort, firsat: vFirsat, hisse: vHisse, more: vMore}[tab] || vPano;
+  F(h.slice(1));
+}
+function page(title, meta, body) { $('#app').innerHTML = `<header class="top"><h1>${esc(title)}</h1><div class="meta">${meta || ''}</div></header><main>${body}</main>`; }
+function stBadge(j) { if (!j) return ''; if (j._offline) return '<span class="badge b-err">ÇEVRİMDIŞI</span>'; const d = j.data || {}; return d.fresh === false ? '<span class="badge b-old">ESKİ VERİ</span>' : '<span class="badge b-ok">GÜNCEL</span>'; }
+async function load(op, body, render) {
+  const c = cached(op, body && body.t); if (c && c.ok) render(c, true);
+  try { const j = await read(op, body); if (!j.ok) { if (!c) page('Hata', '', `<div class="card">${esc(j.err || 'Hata')}</div>`); return; } render(j, false); }
+  catch (e) { if (!c) page('Bağlantı yok', '', `<div class="card">${esc(e.message)}<div class="btns"><button class="btn" data-act="retry">Tekrar dene</button></div></div>`); }
+}
+/* ---------- Grafik bileşenleri ---------- */
+function tmColor(v, scale) { if (!isN(v)) return '#414554'; const x = v / (scale || 1); return x < -2.5 ? '#F63538' : x < -1.5 ? '#BF4045' : x < -0.25 ? '#8B444E' : x <= 0.25 ? '#414554' : x <= 1.5 ? '#35764E' : x <= 2.5 ? '#2F9E4F' : '#30CC5A'; }
+function squarify(items, x, y, w, h) {
+  const out = [], tot = items.reduce((a, b) => a + b.v, 0); if (!tot) return out;
+  const scaled = items.map(i => Object.assign({}, i, {a: i.v / tot * w * h})).sort((a, b) => b.a - a.a);
+  const worst = (row, len) => { const s = row.reduce((a, b) => a + b.a, 0), mx = Math.max(...row.map(r => r.a)), mn = Math.min(...row.map(r => r.a)); return Math.max(len * len * mx / (s * s), s * s / (len * len * mn)); };
+  let rect = {x, y, w, h}, row = [];
+  const lay = (row, rect) => { const s = row.reduce((a, b) => a + b.a, 0), horiz = rect.w >= rect.h; let off = 0;
+    if (horiz) { const cw = s / rect.h; row.forEach(r => { const rh = r.a / cw; out.push(Object.assign(r, {x: rect.x, y: rect.y + off, w: cw, h: rh})); off += rh; }); return {x: rect.x + cw, y: rect.y, w: rect.w - cw, h: rect.h}; }
+    const rh = s / rect.w; row.forEach(r => { const cw = r.a / rh; out.push(Object.assign(r, {x: rect.x + off, y: rect.y, w: cw, h: rh})); off += cw; }); return {x: rect.x, y: rect.y + rh, w: rect.w, h: rect.h - rh}; };
+  scaled.forEach(it => { const len = Math.min(rect.w, rect.h); if (!row.length || worst(row.concat([it]), len) <= worst(row, len)) row.push(it); else { rect = lay(row, rect); row = [it]; } });
+  if (row.length) lay(row, rect);
+  return out;
+}
+function tileTxt(t, m) { switch (m) { case 'TOPLAM K/Z $': return usdS(t.pl); case 'GÜNLÜK %': return pct(t.day, 2); case 'GÜNLÜK K/Z $': return usdS(t.dayUsd); case 'DEĞER $': return usd(t.v); default: return pct(t.plPct, 1); } }
+function treemap(el, items, metric) {
+  const W = el.clientWidth || 340, H = Math.round(Math.min(420, W * 0.72)); el.style.height = H + 'px';
+  const tot = /^TOPLAM/.test(metric), sc = tot ? 10 : 1;
+  const T = squarify(items.filter(i => i.v > 0), 0, 0, W, H);
+  el.innerHTML = T.map(t => { const big = t.w > 50 && t.h > 36, mid = t.w > 34 && t.h > 20; const f = Math.max(10, Math.min(20, Math.sqrt(t.w * t.h) / 6));
+    return `<div style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;background:${tmColor(tot ? t.plPct : t.day, sc)}" data-go="#/hisse/${esc(t.t)}">${mid ? `<b style="font-size:${f}px">${esc(t.t)}</b>` : ''}${big ? `<span style="font-size:${Math.max(10, f * 0.75)}px">${esc(tileTxt(t, metric))}</span>` : ''}</div>`; }).join('');
+}
+function lineChart(series, colors, opt) {
+  opt = opt || {}; const W = 340, H = opt.h || 170, P = 4; const all = series.flatMap(s => s.filter(isN)); if (!all.length) return '<div class="empty">Veri yok</div>';
+  let mn = Math.min(...all), mx = Math.max(...all); if (mn === mx) { mn -= 1; mx += 1; } const n = Math.max(...series.map(s => s.length));
+  const X = i => P + i / Math.max(1, n - 1) * (W - 2 * P), Y = v => H - P - (v - mn) / (mx - mn) * (H - 2 * P);
+  const zero = mn < 0 && mx > 0 && opt.zero !== false ? `<line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)" stroke-dasharray="3 3"/>` : '';
+  const paths = series.map((s, k) => { let d = ''; s.forEach((v, i) => { if (isN(v)) d += (d ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); }); return `<path d="${d}" fill="none" stroke="${colors[k]}" stroke-width="${k ? 1.6 : 2.2}" stroke-linejoin="round"/>`; }).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${zero}${paths}</svg>`;
+}
+function radar(items, color) {
+  const n = items.length, R = 78, cx = 110, cy = 100, pt = (i, r) => [cx + r * Math.sin(2 * Math.PI * i / n), cy - r * Math.cos(2 * Math.PI * i / n)];
+  const grid = [0.25, 0.5, 0.75, 1].map(f => `<polygon points="${items.map((x, i) => pt(i, R * f).join(',')).join(' ')}" fill="none" stroke="var(--line)"/>`).join('');
+  const poly = items.map((x, i) => pt(i, R * (isN(x.v) ? x.v / 100 : 0)).join(',')).join(' ');
+  const lab = items.map((x, i) => { const [x1, y1] = pt(i, R + 16); return `<text x="${x1}" y="${y1}" fill="var(--mut)" font-size="10" text-anchor="middle" dominant-baseline="middle">${esc(x.k)} ${isN(x.v) ? x.v : '–'}</text>`; }).join('');
+  return `<svg viewBox="-42 -4 304 210" style="width:100%;max-width:340px;display:block;margin:0 auto;overflow:visible">${grid}<polygon points="${poly}" fill="${color}33" stroke="${color}" stroke-width="2"/>${lab}</svg>`;
+}
+function actTag(a) { a = String(a || ''); const c = /SAT/.test(a) ? 't-sell' : /AZALT|KÂR AL|ZAMAN/.test(a) ? 't-trim' : /EKLE|AL/.test(a) ? 't-add' : 't-hold'; return `<span class="tag ${c}">${esc(a || 'TUT')}</span>`; }
+function decTag(d) { d = String(d || ''); const c = /GÜÇLÜ AL|^AL|KADEMELİ/.test(d) ? 't-add' : /İZLE/.test(d) ? 't-hold' : /UZAK|BEKLE/.test(d) ? 't-sell' : 't-hold'; return `<span class="tag ${c}">${esc(d)}</span>`; }
+/* ---------- PANO ---------- */
+function vPano() {
+  load('dash', null, (j, fromCache) => {
+    const d = j.data || {}; const cards = d.cards || [], order = d.order || [], byK = {}; cards.forEach(c => byK[c.k] = c);
+    const metric = localStorage.getItem('mapMetric') || d.mapMetric || 'TOPLAM K/Z %';
+    const meta = `${stBadge(j)}<br>${esc(d.dataTime || '')}`;
+    const kp = order.map(k => byK[k]).filter(Boolean).map(c => `<div class="kpi"><div class="l">${esc(c.label)}</div><div class="v num ${c.tone > 0 ? 'pos' : c.tone < 0 ? 'neg' : ''}">${esc(c.val)}</div><div class="s">${esc(c.sub)}</div></div>`).join('');
+    const al = (d.alerts || []).slice(0, 8).map(a => `<div class="alert al${a.lvl}">${esc(a.txt)}</div>`).join('') || '<div class="empty">✓ Kritik uyarı yok</div>';
+    const tw = d.twr || [], p = d.perf || {};
+    const subs = ((d.regime || {}).subs || []).map(s => `<div style="margin:6px 0"><div class="kv" style="border:0;padding:0"><span>${esc(s.k)}</span><span class="num">${isN(s.s) ? s.s : '–'}</span></div><div class="bar"><i style="width:${isN(s.s) ? s.s : 0}%;background:${s.s >= 55 ? 'var(--grn)' : s.s < 45 ? 'var(--red)' : 'var(--amb)'}"></i></div></div>`).join('');
+    const idx = (d.idx || []).filter(x => isN(x.px)).map(x => `<div class="kpi"><div class="l">${esc(x.t)}</div><div class="v num" style="font-size:16px">${usd(x.px, 2)}</div><div class="s ${cls(x.chg)}">${pct(x.chg, 2)} · ay ${pct(x.m, 1)}</div></div>`).join('');
+    page('Pano', meta, `<div class="kpis">${kp}</div>
+      <div class="card"><h2>Portföy haritası <span class="mut" style="text-transform:none;font-weight:400">kutu = değer</span></h2>
+      <div class="seg" id="mseg">${(d.metrics || []).map(m => `<button data-m="${esc(m)}" class="${m === metric ? 'on' : ''}">${esc({'TOPLAM K/Z %': 'Top %', 'TOPLAM K/Z $': 'Top $', 'GÜNLÜK %': 'Gün %', 'GÜNLÜK K/Z $': 'Gün $', 'DEĞER $': 'Değer'}[m] || m)}</button>`).join('')}</div>
+      <div class="tm" id="tm" style="margin-top:10px"></div></div>
+      <div class="card"><h2>Kritik uyarılar</h2>${al}</div>
+      <div class="card"><h2>Kümülatif performans (TWR) <span class="num" style="text-transform:none">${pct(p.twr)}</span></h2>${lineChart([tw.map(r => r[1]), tw.map(r => r[2]), tw.map(r => r[3])], ['#5AA2FF', '#3CC47C', '#8D96A7'])}
+      <div class="legend"><span><i style="background:#5AA2FF"></i>USD ${pct(p.twr)}</span><span><i style="background:#3CC47C"></i>TL ${pct(p.twrTL)}</span><span><i style="background:#8D96A7"></i>S&P 500 ${pct(p.spy)}</span></div>${tw.length ? '' : '<div class="hint">Gece Faz B\'den sonra dolar</div>'}</div>
+      <div class="card"><h2>Piyasa rejimi <span>${decTag((d.regime || {}).label)} <span class="num">${esc((d.regime || {}).score || '')}</span></span></h2>${subs || '<div class="empty">Veri yok</div>'}</div>
+      <div class="kpis">${idx}</div>`);
+    const draw = m => treemap($('#tm'), d.map || [], m);
+    requestAnimationFrame(() => draw(metric));
+    $('#mseg').onclick = e => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('mapMetric', b.dataset.m); $('#mseg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); draw(b.dataset.m); };
+    if (!(d.map || []).length) $('#tm').outerHTML = '<div class="empty">Açık pozisyon yok</div>';
+  });
+}
+/* ---------- PORTFÖY ---------- */
+function vPort(arg) {
+  load('port', null, (j) => {
+    const d = j.data || {}, t = d.tot || {}, seg = arg[0] || 'acik';
+    const head = `<div class="kpis"><div class="kpi"><div class="l">DEĞER</div><div class="v num">${usd(t.v)}</div><div class="s">${t.vTL ? tl(t.vTL) : t.rate ? tl(t.v * t.rate) : 'kur yok'}</div></div>
+      <div class="kpi"><div class="l">BUGÜN</div><div class="v num ${cls(t.day)}">${usdS(t.day)}</div><div class="s">${t.rate ? tlS(t.day * t.rate) : ''}</div></div>
+      <div class="kpi"><div class="l">AÇIK K/Z</div><div class="v num ${cls(t.pl)}">${usdS(t.pl)}</div><div class="s">${pct(t.plPct)} $ · ${pct(t.plTLPct)} TL</div></div>
+      <div class="kpi"><div class="l">GERÇEKLEŞEN</div><div class="v num ${cls(t.real)}">${usdS(t.real)}</div><div class="s">${tlS(t.realTL)} · temettü ${usd(t.div)}</div></div></div>
+      <div class="seg" id="pseg"><button data-s="acik" class="${seg === 'acik' ? 'on' : ''}">Açık (${(d.pos || []).length})</button><button data-s="kapanan" class="${seg === 'kapanan' ? 'on' : ''}">Kapanan</button><button data-s="sektor" class="${seg === 'sektor' ? 'on' : ''}">Sektör · Risk</button></div>`;
+    let body = '';
+    const segP = 1; if (seg === 'acik') body = `<div class="card list">${(d.pos || []).map(p => `<div class="row" data-go="#/hisse/${esc(p.t)}"><div class="grow"><div><span class="tk">${esc(p.t)}</span> ${actTag(p.act)}</div>
+        <div class="sub">${fg(p.sh, 2).replace(/,00$/, '')} lot · ort. ${usd(p.avg, 2)} · %${fg(p.w, 1)} · stop ${usd(p.stop, 2)}${p.stopSrc ? ' (' + esc(p.stopSrc) + ')' : ''}</div>${p.why && p.why[0] ? `<div class="sub">${esc(p.why[0])}</div>` : ''}${(d.thesis || {})[p.t] ? `<div class="sub amb">🧭 ${esc(d.thesis[p.t][0])}</div>` : ''}</div>
+        <div class="r"><div class="num">${usd(p.v)}</div><div class="num mini ${cls(p.pl)}">${usdS(p.pl)} · ${pct(p.plPct)}</div><div class="num mini ${cls(p.day)}">bugün ${pct(p.day, 2)}</div></div></div>`).join('') || '<div class="empty">Açık pozisyon yok</div>'}</div>
+        <div class="btns"><button class="btn grn" data-act="trade">+ İşlem gir</button><button class="btn sec" data-act="div">+ Temettü</button></div>`;
+    else if (seg === 'kapanan') body = `<div class="card list">${(d.closed || []).map(c => `<div class="row"><div class="grow"><div><span class="tk">${esc(c.t)}</span> <span class="mut mini">${esc(dmy(c.d))} · ${esc(c.br || '')}</span></div>
+        <div class="sub">${fg(c.q, 2).replace(/,00$/, '')} lot · ${usd(c.avg, 2)} → ${usd(c.px, 2)}${isN(c.hold) ? ' · ' + c.hold + ' gün' : ''}${isN(c.R) ? ' · ' + fg(c.R, 1) + 'R' : ''}</div></div>
+        <div class="r"><div class="num ${cls(c.pl)}">${usdS(c.pl)}</div><div class="num mini ${cls(c.plTL)}">${tlS(c.plTL)}</div></div></div>`).join('') || '<div class="empty">Kapanan işlem yok</div>'}</div>`;
+    else { const mc = d.mc; body = `<div class="card"><h2>Sektör ağırlıkları</h2>${(d.sectors || []).map(s => `<div style="margin:8px 0"><div class="kv" style="border:0;padding:0"><span>${esc(s.k)}</span><span class="num">%${fg(s.w, 1)}</span></div><div class="bar"><i style="width:${Math.min(100, s.w)}%;background:var(--acc)"></i></div></div>`).join('') || '<div class="empty">Veri yok</div>'}</div>
+      <div class="card"><h2>Risk simülasyonu (1 yıl)</h2>${mc ? `<div class="grid3 mini num"><div><span class="mut">Kötü (%5)</span><br><b class="${cls(mc.p5)}">${pct(mc.p5)}</b></div><div><span class="mut">Medyan</span><br><b class="${cls(mc.p50)}">${pct(mc.p50)}</b></div><div><span class="mut">İyi (%95)</span><br><b class="${cls(mc.p95)}">${pct(mc.p95)}</b></div></div>
+        <div class="kv mini"><span>Zarar olasılığı</span><span class="num">%${esc(mc.pLoss)}</span></div><div class="kv mini"><span>−%20 düşüş olasılığı</span><span class="num">%${esc(mc.pDD20)}</span></div><div class="hint">Son 1 yılın günlük getirileri 10 günlük bloklarla 1.000 kez yeniden örneklendi; garanti değildir.</div>` : '<div class="empty">Gece Faz B\'den sonra hesaplanır</div>'}
+        ${(d.clusters || []).map(c => `<div class="alert ${c.w > 35 ? 'al2' : 'al1'}">Korelasyon kümesi: ${esc(c.t.join(', '))} — birlikte %${fg(c.w, 1)}</div>`).join('')}</div>`; }
+    page('Portföy', stBadge(j), head + body);
+    $('#pseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/port/' + b.dataset.s; };
+  });
+}
+/* ---------- FIRSATLAR ---------- */
+function oppCard(c, kind) {
+  return `<div class="trow"><div class="row" style="border:0;padding:0" data-go="#/hisse/${esc(c.t)}"><div class="grow"><div><span class="tk">${esc(c.t)}</span> ${decTag(c.dec)} <span class="tag t-src">${esc(c.src || 'FINVIZ')}</span></div>
+    <div class="sub">${esc(c.co)} · ${esc(c.setup || '')}</div></div><div class="r"><div class="num" style="font-size:20px;font-weight:700">${esc(c.score ?? '–')}</div><div class="num mini ${cls(c.chg)}">${pct(c.chg, 2)}</div></div></div>
+    <div class="grid3 mini num" style="margin-top:6px"><div><span class="mut">Giriş</span><br>${usd(c.entry, 2)}</div><div><span class="mut">Stop</span><br>${usd(c.stop, 2)}</div><div><span class="mut">Hedef</span><br>${usd(c.t1, 2)}${isN(c.rr) ? ' · ' + fg(c.rr, 1) + 'R' : ''}</div></div>
+    ${c.ai && c.ai.ozet ? `<div class="sum ai">${esc(c.ai.ozet)}</div>` : c.sum ? `<div class="sum">${esc(c.sum)}</div>` : ''}
+    <div class="btns"><button class="btn sec" data-act="ai" data-t="${esc(c.t)}">🤖 AI iste</button><button class="btn sec" data-act="watch" data-t="${esc(c.t)}">+ İzle</button>${isN(c.dE) && c.dE >= 0 && c.dE <= 10 ? `<span class="tag t-trim" style="align-self:center">bilanço ${c.dE} gün</span>` : ''}</div></div>`;
+}
+function vFirsat(arg) {
+  load('opps', null, (j) => {
+    const d = j.data || {}, seg = arg[0] || 'swing';
+    const S = [['swing', 'Swing'], ['uzun', 'Uzun vade'], ['izleme', 'İzleme'], ['tarama', 'Taramalar'], ['tv', 'TradingView']];
+    let body = '';
+    if (seg === 'swing') body = (d.sw || []).map(c => oppCard(c, 'sw')).join('') || '<div class="card empty">Bugün swing adayı yok</div>';
+    else if (seg === 'uzun') body = (d.lt || []).map(c => oppCard(c, 'lt')).join('') || '<div class="card empty">Bugün uzun vade adayı yok</div>';
+    else if (seg === 'izleme') body = (d.watch || []).map(c => oppCard(c, 'sw')).join('') || '<div class="card empty">İzleme listesi boş</div>';
+    else if (seg === 'tarama') body = `<div class="card list">${(d.scans || []).map(s => `<div class="row"><div class="grow"><div><span class="tk">${esc(s.code)}</span> ${esc(s.name)}</div><div class="sub">${(s.top || []).map(t => `<a href="#/hisse/${esc(t)}">${esc(t)}</a>`).join(' · ') || '—'}</div></div><div class="r num">${s.n}</div></div>`).join('')}</div>`;
+    else body = `<div class="card list">${(d.tv || []).map(e => `<div class="row" data-go="#/hisse/${esc(e.t)}"><div class="grow"><div><span class="tk">${esc(e.t)}</span> <span class="tag t-src">${esc(e.sig)}</span></div><div class="sub">${esc(e.at)} · ${esc(e.tf || '')} · ${esc(e.strat || '')}</div></div><div class="r num">${usd(e.px, 2)}</div></div>`).join('') || '<div class="empty">TradingView alarmı yok</div>'}</div>`;
+    page('Fırsatlar', stBadge(j), `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>${body}`);
+    $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; };
+  });
+}
+/* ---------- HİSSE ---------- */
+function vHisse(arg) {
+  const t = (arg[0] || '').toUpperCase();
+  const form = `<div class="search"><input id="q" placeholder="Ticker (ör. NVDA)" value="${esc(t)}" autocapitalize="characters"><button class="btn" id="qs">Ara</button></div>`;
+  if (!t) { page('Hisse', '', `<div class="card">${form}<div class="hint">Portföy, fırsat ve harita kartlarına dokunarak da açabilirsiniz.</div></div>`); bindSearch(); return; }
+  page(t, '', `<div class="card">${form}</div><div class="card"><span class="spin"></span></div>`); bindSearch();
+  load('stock', {t}, (j) => {
+    const d = j.data; if (!d) { page(t, '', `<div class="card">${form}</div><div class="card empty">${esc(t)} bulunamadı</div>`); bindSearch(); return; }
+    const sw = d.sw || {}, lt = d.lt || {}, h = d.held, a = d.ai, te = d.tech || {}, fu = d.fund || {};
+    const closes = (d.hist || []).map(x => x[1]);
+    page(d.t, `<span class="num ${cls(d.chg)}">${usd(d.px, 2)} ${pct(d.chg, 2)}</span>`, `<div class="card">${form}</div>
+      <div class="card"><h2><span style="text-transform:none">${esc(d.co)}</span> <span class="mut" style="text-transform:none">${esc(d.sec)}</span></h2>${lineChart([closes], ['#5AA2FF'], {h: 140, zero: false})}<div class="hint">Son 6 ay · ${esc(d.ind)}</div>
+      <div class="btns"><a class="btn" href="${esc(d.tv)}" target="_blank" rel="noopener">TradingView'de aç</a><button class="btn sec" data-act="ai" data-t="${esc(d.t)}">🤖 AI iste</button><button class="btn sec" data-act="watch" data-t="${esc(d.t)}">+ İzle</button></div></div>
+      ${h ? `<div class="card"><h2>Pozisyonum ${actTag(h.act)}</h2><div class="kv"><span>Lot · ortalama</span><span class="num">${fg(h.sh, 2)} · ${usd(h.avg, 2)}</span></div><div class="kv"><span>K/Z</span><span class="num ${cls(h.pl)}">${pct(h.pl)}</span></div>
+        <div class="kv"><span>Stop</span><span class="num">${usd(h.stop, 2)} ${esc(h.src || '')}</span></div><div class="kv"><span>Hedef</span><span class="num">${usd(h.tgt, 2)}</span></div>${h.why ? `<div class="sum">${esc(h.why)}</div>` : ''}</div>` : ''}
+      <div class="card"><h2>Swing ${decTag(sw.dec)} <span class="num">${esc(sw.score ?? '–')}</span></h2>${radar(sw.radar || [], '#5AA2FF')}
+        <div class="grid3 mini num"><div><span class="mut">Giriş</span><br>${usd(sw.entry, 2)}</div><div><span class="mut">Stop</span><br>${usd(sw.stop, 2)}</div><div><span class="mut">Hedef 1/2</span><br>${usd(sw.t1, 2)} / ${usd(sw.t2, 2)}</div></div>
+        ${sw.setup ? `<div class="hint">Kurulum: ${esc(sw.setup)}${sw.gate && sw.gate.lvl ? ' · risk kapısı ' + esc(sw.gate.lvl) : ''}${(sw.caps || []).length ? ' · sınır: ' + esc(sw.caps.join(', ')) : ''}</div>` : ''}</div>
+      ${d.thesis ? `<div class="alert al2">🧭 Tez kontrolü: ${esc(d.thesis.join(' · '))}</div>` : ''}
+      ${d.plan ? `<div class="card"><h2>Kademeli plan <span class="mut" style="text-transform:none">1R = ${usd(d.plan.R, 2)}</span></h2>${d.plan.entry.map(e => `<div class="kv mini"><span>Giriş %${e.pct} · ${esc(e.txt)}</span><span class="num">${usd(e.px, 2)}</span></div>`).join('')}
+        <div class="kv mini"><span>Stop</span><span class="num neg">${usd(d.plan.stop, 2)}</span></div>${d.plan.exit.map(e => `<div class="kv mini"><span>Çıkış %${e.pct} · ${esc(e.txt)}</span><span class="num">${e.px ? usd(e.px, 2) : '—'}</span></div>`).join('')}</div>` : ''}
+      <div class="card"><h2>Uzun vade ${decTag(lt.dec)} <span class="num">${esc(lt.score ?? '–')}</span></h2>${radar(lt.radar || [], '#3CC47C')}<div class="hint">${esc(lt.prof || '')}${(lt.notes || []).length ? ' · ' + esc(lt.notes.slice(0, 3).join(' · ')) : ''}</div></div>
+      <div class="card"><h2>Yapay zekâ ${a && a.aks ? actTag(a.aks) : ''}</h2>${a ? `<div class="sum ai">${esc(a.ozet)}</div>${a.tek ? `<div class="sum"><b>Teknik:</b> ${esc(a.tek)}</div>` : ''}${a.tem ? `<div class="sum"><b>Temel:</b> ${esc(a.tem)}</div>` : ''}${a.kat ? `<div class="sum"><b>Katalizör:</b> ${esc(a.kat)}</div>` : ''}${a.boga ? `<div class="sum pos"><b>Boğa:</b> ${esc(a.boga)}</div>` : ''}${a.ayi ? `<div class="sum neg"><b>Ayı:</b> ${esc(a.ayi)}</div>` : ''}<div class="hint">${esc(a.prov)} · ${esc(a.date)} · güven ${esc(a.guven || '–')} · puanı değiştirmez, yatırım tavsiyesi değildir</div>` : '<div class="empty">Güncel AI yorumu yok — "AI iste" ile isteyin</div>'}</div>
+      <div class="card"><h2>Teknik · Temel</h2><div class="grid2 mini">
+        <div><div class="kv"><span>RSI</span><span class="num">${fg(te.rsi, 0)}</span></div><div class="kv"><span>SMA50 / 200</span><span class="num">${pct(te.s50)} / ${pct(te.s200)}</span></div><div class="kv"><span>RS (1–99)</span><span class="num">${esc(te.rs ?? '–')}</span></div><div class="kv"><span>ATR %</span><span class="num">${fg(te.atr, 1)}</span></div><div class="kv"><span>1 yıl</span><span class="num ${cls(te.pY)}">${pct(te.pY)}</span></div></div>
+        <div><div class="kv"><span>F/K · ileri</span><span class="num">${fg(fu.pe, 1)} · ${fg(fu.fpe, 1)}</span></div><div class="kv"><span>PEG</span><span class="num">${fg(fu.peg, 2)}</span></div><div class="kv"><span>ROE</span><span class="num">${pct(fu.roe)}</span></div><div class="kv"><span>Satış çeyrek</span><span class="num">${pct(fu.salesQ)}</span></div><div class="kv"><span>Short float</span><span class="num">${fg(fu.shortF, 1)}%</span></div></div></div>
+        ${d.earn ? `<div class="hint">Bilanço: ${esc(dmy(d.earn.d))} (${esc(d.earn.days)} gün) ${esc(d.earn.ses)}</div>` : ''}</div>
+      <div class="card list"><h2>Haberler</h2>${(d.news || []).map(n => `<div class="row" style="cursor:default"><div class="grow"><div class="mini">${esc(n.title)}</div><div class="sub">${esc(n.d)} · ${esc(n.etki || '')}</div></div></div>`).join('') || '<div class="empty">Haber yok</div>'}</div>`);
+    bindSearch();
+  });
+}
+function bindSearch() { const go = () => { const v = ($('#q').value || '').trim().toUpperCase(); if (v) location.hash = '#/hisse/' + v; }; const b = $('#qs'); if (b) b.onclick = go; const q = $('#q'); if (q) q.onkeydown = e => { if (e.key === 'Enter') go(); }; }
+/* ---------- DAHA FAZLA: İstihbarat · Finans · Sistem ---------- */
+function vMore(arg) {
+  const seg = arg[0] || 'intel';
+  const top = `<div class="seg" id="mseg2"><button data-s="intel" class="${seg === 'intel' ? 'on' : ''}">İstihbarat</button><button data-s="finans" class="${seg === 'finans' ? 'on' : ''}">Finans</button><button data-s="sistem" class="${seg === 'sistem' ? 'on' : ''}">Sistem</button></div>`;
+  const bind = () => { $('#mseg2').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/more/' + b.dataset.s; }; };
+  if (seg === 'intel') load('intel', null, j => { const d = j.data || {};
+    page('Daha Fazla', stBadge(j), top + `<div class="card list"><h2>Yaklaşan bilançolar</h2>${(d.earn || []).map(e => `<div class="row" data-go="#/hisse/${esc(e.t)}"><span class="tk">${esc(e.t)}</span><div class="grow sub">${esc(dmy(e.d))} ${esc(e.ses)} ${e.held ? '· PORTFÖY' : ''}</div><div class="r num">${e.days} gün</div></div>`).join('') || '<div class="empty">21 gün içinde yok</div>'}</div>
+      <div class="card list"><h2>Katalizör takvimi</h2>${(d.catalysts || []).slice(0, 20).map(c => `<div class="row" ${c.t ? `data-go="#/hisse/${esc(c.t)}"` : ''}><div class="grow"><div class="mini"><b>${esc(c.t || c.kind)}</b> ${esc(c.kind)} · ${esc(c.g)}</div><div class="sub">${esc(dmy(String(c.d).slice(0, 10)))} · ${esc(c.txt)}</div></div><div class="r"><span class="tag ${c.imp === 3 ? 't-sell' : 't-hold'}">${c.imp === 3 ? 'YÜKSEK' : 'ORTA'}</span></div></div>`).join('') || '<div class="empty">21 gün içinde katalizör yok</div>'}</div>
+      <div class="card"><h2>TradingView tarama karnesi</h2>${(d.tvscan || []).slice(0, 14).map(x => `<div class="kv mini"><span>${esc(x.k)} · ${x.n} sinyal</span><span class="num"><span class="${cls(x.r10)}">10g ${pct(x.r10)}</span> · <span class="${cls(x.x20)}">SPY± ${pct(x.x20)}</span></span></div>`).join('') || '<div class="empty">Henüz sonuçlanan tarama sinyali yok (alarm geçmişi gece işlenir)</div>'}</div>
+      <div class="card list"><h2>Makro takvim (TR saati)</h2>${(d.macro || []).slice(0, 12).map(e => `<div class="row" style="cursor:default"><div class="grow"><div class="mini">${esc(e.ev)}</div><div class="sub">${esc(e.d)} ${esc(e.tr)} · beklenti ${esc(e.exp || '–')} · önceki ${esc(e.prev || '–')}</div></div><div class="r"><span class="tag ${e.hi ? 't-sell' : 't-hold'}">${esc(e.imp || '')}</span></div></div>`).join('') || '<div class="empty">Veri yok</div>'}</div>
+      <div class="card list"><h2>Haberler</h2>${(d.news || []).slice(0, 30).map(n => `<div class="row" data-go="#/hisse/${esc(n.t)}"><span class="tk">${esc(n.t)}</span><div class="grow"><div class="mini">${esc(n.title)}</div><div class="sub">${esc(n.d)} · ${esc(n.tone)}</div></div></div>`).join('') || '<div class="empty">Haber yok</div>'}</div>
+      <div class="card"><h2>Sektörler (ay · çeyrek)</h2>${(d.sect || []).map(s => `<div class="kv"><span>${esc(s.k)} <span class="mut mini">${esc(s.etf || '')}</span></span><span class="num"><span class="${cls(s.m)}">${pct(s.m)}</span> · <span class="${cls(s.q)}">${pct(s.q)}</span></span></div>`).join('') || '<div class="empty">Veri yok</div>'}</div>
+      <div class="card"><h2>Sinyal karnesi</h2>${(d.sig || []).filter(x => x.h === 20 || x.h === 60).map(x => `<div class="kv"><span>${esc(x.kind)} ${esc(x.dec)} · ${x.h}g · ${x.n} sinyal</span><span class="num ${cls(x.ex)}">${pct(x.ex)} SPY'ye göre</span></div>`).join('') || '<div class="empty">Henüz yeterli sinyal yok</div>'}</div>`); bind(); });
+  else if (seg === 'finans') { load('fin', null, j => { const d = j.data || {};
+    page('Daha Fazla', stBadge(j), top + (d.years || []).map(y => `<div class="card"><h2>Vergi ön hesap ${esc(y.y)}</h2><div class="kv"><span>Matrah (net)</span><span class="num">${tl(y.net)}</span></div><div class="kv"><span>Temettü brüt</span><span class="num">${tl(y.divGrossTL)}</span></div><div class="kv"><span>Stopaj</span><span class="num">${tl(y.whTL)}</span></div>${isN(y.tax) ? `<div class="kv"><span>Tahmini vergi</span><span class="num">${tl(y.tax)}</span></div>` : ''}</div>`).join('') +
+      `<div class="card list"><h2>Temettüler</h2>${(d.divs || []).map(x => `<div class="row" style="cursor:default"><span class="tk">${esc(x.t)}</span><div class="grow sub">${esc(dmy(x.d))} · ${esc(x.st)}</div><div class="r num">${usd(x.usd, 2)}<div class="mini mut">stopaj ${usd(x.wh, 2)}</div></div></div>`).join('') || '<div class="empty">Temettü yok</div>'}</div>
+      ${d.real ? `<div class="card"><h2>Reel getiri (TL)</h2>${d.real.rows.map((x, i) => `<div class="kv mini"><span>${esc(x.k)}</span><span class="num">${tl(x.v)}${i ? ` · <span class="${cls(x.diff)}">${tlS(x.diff)}</span>` : ''}</span></div>`).join('')}<div class="hint">${esc(d.real.note)}</div></div>` : ''}
+      ${d.behavior ? `<div class="card"><h2>Davranış karnesi (${esc(d.behavior.n)} işlem)</h2><div class="kv mini"><span>Kazanma oranı</span><span class="num">%${esc(d.behavior.win ?? '–')}</span></div><div class="kv mini"><span>Ort. kazanç / kayıp</span><span class="num">${pct(d.behavior.avgW)} / ${pct(d.behavior.avgL)}</span></div>
+        <div class="kv mini"><span>Beklenen R</span><span class="num">${isN(d.behavior.expR) ? fg(d.behavior.expR, 2) + 'R' : '–'}</span></div><div class="kv mini"><span>Tutma (gün) kazanç / kayıp</span><span class="num">${esc(d.behavior.holdW ?? '–')} / ${esc(d.behavior.holdL ?? '–')}</span></div>
+        ${(d.behavior.notes || []).map(n => `<div class="alert al2">${esc(n)}</div>`).join('')}</div>` : ''}
+      ${(d.autopsy || []).length ? `<div class="card list"><h2>İşlem otopsisi</h2>${d.autopsy.slice(0, 15).map(a => `<div class="row" data-go="#/hisse/${esc(a.t)}"><div class="grow"><div><span class="tk">${esc(a.t)}</span> <span class="mut mini">${esc(dmy(a.d))} · ${esc(a.hold ?? '–')} gün</span></div><div class="sub">MAE ${pct(a.mae)} · MFE ${pct(a.mfe)}${isN(a.R) ? ' · ' + fg(a.R, 1) + 'R' : ''} · sistem: ${esc(a.sys || 'kayıt yok')}</div></div><div class="r num ${cls(a.plPct)}">${pct(a.plPct)}</div></div>`).join('')}</div>` : ''}
+      <div class="hint">Ön hesaptır; beyan öncesi mali müşavirinizle doğrulayın.</div>`); bind(); }); }
+  else load('sys', null, j => { const d = j.data || {};
+    page('Daha Fazla', `<span class="mut">${esc(d.me || '')}</span>`, top + `<div class="card"><h2>Güncelle</h2><div class="btns">${(d.upd || []).map(u => `<button class="btn sec" data-act="upd" data-k="${esc(u.k)}">${esc({portfoy: 'Portföy', analiz: 'Tam analiz', istihbarat: 'İstihbarat', haber: 'Haberler', ai: 'AI'}[u.k] || u.k)}</button>`).join('')}</div>${d.busy ? `<div class="hint">Şu an Faz ${esc(d.busy)} çalışıyor</div>` : ''}</div>
+      <div class="card"><h2>Ayarlar</h2>${(d.settings || []).map(s => `<label class="f">${esc(s.label)}</label>${s.opts ? `<select data-k="${esc(s.k)}">${s.opts.map(o => `<option ${o === s.v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input data-k="${esc(s.k)}" value="${esc(s.v)}" ${isN(s.min) ? 'inputmode="decimal"' : ''}>`}`).join('')}
+        <div class="btns"><button class="btn" id="saveSet">Ayarları kaydet</button></div><div class="hint">Diğer ayarlar Sheets › 11 — Ayarlar & Sağlık'ta.</div></div>
+      <div class="card"><h2>Modüller</h2>${(d.mods || []).map(m => `<div class="kv"><span>${esc(m.k)}</span><span><span class="badge ${m.st === 'OK' ? 'b-ok' : m.st === 'FAILED' || m.st === 'HATA' ? 'b-err' : 'b-mut'}">${esc(m.st)}</span></span></div>`).join('')}
+        <div class="kv"><span>Günlük süre kotası</span><span class="num">${esc(d.budget ? d.budget.used + ' / ' + d.budget.lim + ' dk' : '–')}</span></div>${(d.phases || []).map(p => `<div class="kv"><span>Faz ${esc(p.k)}</span><span class="mini mut">${esc(p.at || '–')} ${p.sec ? '· ' + p.sec + ' sn' : ''}</span></div>`).join('')}</div>
+      <div class="card"><h2>Cihazlar</h2>${(d.devices || []).map(x => `<div class="kv"><span>${esc(x.name)} <span class="mini mut">${esc(x.last || x.at || '')}</span></span><button class="tag t-sell" data-act="devdel" data-id="${esc(x.id)}">Kaldır</button></div>`).join('') || '<div class="empty">Cihaz yok</div>'}</div>
+      <div class="card"><h2>Görünüm</h2><div class="seg"><button data-act="theme" data-v="dark" class="${document.documentElement.dataset.theme !== 'light' ? 'on' : ''}">Koyu</button><button data-act="theme" data-v="light" class="${document.documentElement.dataset.theme === 'light' ? 'on' : ''}">Açık</button></div>
+        <div class="btns"><button class="btn red" id="out">Çıkış</button></div><div class="hint">Sürüm ${esc(d.ver || '')} · uygulama ${APPV}</div></div>`); bind();
+    $('#saveSet').onclick = async () => { const els = document.querySelectorAll('[data-k]'); let n = 0, bad = []; for (const e of els) { const s = (d.settings || []).find(x => x.k === e.dataset.k); if (!s || String(s.v) === e.value) continue;
+      const r = await call('setting', {k: s.k, v: e.value, rid: rid()}); r.ok ? n++ : bad.push(s.label + ': ' + r.err); } toast(bad.length ? bad.join(' · ') : n ? '✓ ' + n + ' ayar kaydedildi' : 'Değişiklik yok'); };
+    $('#out').onclick = async () => { try { await call('logout', {rid: rid()}); } catch (e) {} ST.clearTok(); showPin(); };
+  });
+}
+/* ---------- Yazma işlemleri ---------- */
+async function askAI(ts) { const r = await call('ai', {t: ts, rid: rid()}); toast(r.ok ? r.msg : r.err); }
+async function watchAdd(t) { const r = await call('watchAdd', {t, rid: rid()}); toast(r.ok ? r.msg : r.err); }
+async function upd(k) { const r = await call('update', {cat: k, rid: rid()}); toast(r.ok ? r.msg : r.err, 4500); }
+async function devDel(id) { if (!confirm('Bu cihaz kaldırılsın mı?')) return; const r = await call('devDel', {id, rid: rid()}); toast(r.ok ? r.msg : r.err); route(); }
+function sheet(html) { const s = document.createElement('div'); s.className = 'sheet'; s.innerHTML = `<div>${html}</div>`; s.onclick = e => { if (e.target === s) s.remove(); }; document.body.appendChild(s); return s; }
+function brokersOpts() { const c = cached('sys'); const b = (c && c.data && c.data.brokers) || []; const last = (c && c.data && c.data.lastBroker) || ''; return b.map(x => `<option ${x === last ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option>BELİRTİLMEDİ</option>'; }
+function tradeSheet() {
+  const today = new Date().toISOString().slice(0, 10);
+  const rowHtml = i => `<div class="trow"><b class="mini mut">${i}. işlem</b><div class="grid3"><div><label class="f">Tarih</label><input type="date" data-f="date" value="${today}"></div><div><label class="f">Ticker</label><input data-f="t" autocapitalize="characters"></div>
+    <div><label class="f">İşlem</label><select data-f="side"><option>AL</option><option>SAT</option><option>TEMETTÜ</option><option>BÖLÜNME</option></select></div></div>
+    <div class="grid3"><div><label class="f">Adet (SAT: TÜMÜ)</label><input data-f="q" inputmode="decimal"></div><div><label class="f">Fiyat $</label><input data-f="px" inputmode="decimal"></div><div><label class="f">Komisyon $</label><input data-f="fee" inputmode="decimal"></div></div>
+    <div class="grid3"><div><label class="f">Kurum</label><select data-f="broker">${brokersOpts()}</select></div><div><label class="f">Strateji</label><select data-f="strat"><option>UZUN VADE</option><option>SWING</option></select></div><div><label class="f">Giriş stopu $</label><input data-f="stop" inputmode="decimal"></div></div>
+    <label class="f">Tez / not</label><input data-f="note"></div>`;
+  let n = 1; const id = rid();
+  const s = sheet(`<h3>İşlem gir</h3><div id="trs">${rowHtml(1)}</div><div class="btns"><button class="btn sec" id="addr">+ satır</button><button class="btn sec" id="gk">Kontrol et</button><button class="btn grn" id="sv" style="flex:1">KAYDET</button></div><div id="gko"></div><div class="hint">Tüm satırlar birlikte doğrulanır; biri hatalıysa hiçbiri yazılmaz.</div>`);
+  $('#gk', s).onclick = async () => { const rows = [...s.querySelectorAll('.trow')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); return o; }).filter(o => o.t);
+    $('#gko', s).innerHTML = '<span class="spin"></span>'; let h = '';
+    for (const o of rows) { const j = await call('gate', o); const g = j.data || {}; h += `<div class="alert al${g.verdict === 'RED' ? 3 : g.verdict === 'DİKKAT' ? 2 : 1}"><b>${esc(o.t.toUpperCase())} · ${esc(g.verdict || j.err || '')}</b>${(g.chk || []).map(c => `<div class="mini">${c.lvl === 2 ? '⛔' : c.lvl === 1 ? '⚠️' : '✓'} ${esc(c.k)}: ${esc(c.msg)}</div>`).join('')}${g.lot && isN(g.lot.lot) ? `<div class="mini">Önerilen lot: ${g.lot.lot}</div>` : ''}</div>`; }
+    $('#gko', s).innerHTML = h || '<div class="hint">Ticker girin</div>'; };
+  if (!cached('sys')) read('sys').then(() => {}).catch(() => {});
+  $('#addr', s).onclick = () => { if (n >= 5) return; n++; $('#trs', s).insertAdjacentHTML('beforeend', rowHtml(n)); };
+  $('#sv', s).onclick = async () => { const rows = [...s.querySelectorAll('.trow')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); return o; }).filter(o => o.t || o.q || o.px);
+    if (!rows.length) return toast('Form boş'); $('#sv', s).disabled = true; const r = await call('trade', {rows, rid: id}); $('#sv', s).disabled = false; toast(r.ok ? r.msg : r.err, 5000); if (r.ok) { s.remove(); } };
+}
+function divSheet() {
+  const s = sheet(`<h3>Temettü gir</h3><div class="grid2"><div><label class="f">Tarih</label><input type="date" id="dd" value="${new Date().toISOString().slice(0, 10)}"></div><div><label class="f">Ticker</label><input id="dt" autocapitalize="characters"></div></div>
+    <div class="grid2"><div><label class="f">Brüt temettü $ (toplam)</label><input id="dg" inputmode="decimal"></div><div><label class="f">Stopaj $ (boşsa ayardaki %)</label><input id="dw" inputmode="decimal"></div></div>
+    <label class="f">Kurum</label><select id="db">${brokersOpts()}</select><div class="btns"><button class="btn grn full" id="sv">KAYDET</button></div>`);
+  const id = rid();
+  $('#sv', s).onclick = async () => { const r = await call('div', {div: {date: $('#dd', s).value, t: $('#dt', s).value, gross: $('#dg', s).value, wh: $('#dw', s).value, broker: $('#db', s).value}, rid: id}); toast(r.ok ? r.msg : r.err, 5000); if (r.ok) s.remove(); };
+}
+/* CSP: satır içi olay işleyicisi yok — tek tıklama dağıtıcısı */
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'); if (g) { location.hash = g.dataset.go; return; }
+  const a = e.target.closest('[data-act]'); if (!a) return; const d = a.dataset;
+  ({ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: route}[d.act] || (() => {}))();
+});
+if ('serviceWorker' in navigator && !TG) navigator.serviceWorker.register('sw.js').catch(() => {});
+boot();
