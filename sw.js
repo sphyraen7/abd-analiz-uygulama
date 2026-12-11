@@ -1,6 +1,6 @@
 /* Yalnız uygulama kabuğu önbelleğe alınır; API (script.google.com) yanıtları hiçbir zaman önbelleğe alınmaz.
    V16.5: yalnız 'abd-' ile başlayan kendi önbellekleri silinir ve istekler bu uygulamanın klasörüyle sınırlıdır. */
-const V = 'abd-16.5.0';
+const V = 'abd-16.6.0';
 const SCOPE = new URL('./', self.registration.scope).pathname;
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

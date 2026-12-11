@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '16.5.2';
+const APPV = '16.6.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -160,8 +160,8 @@ async function runDiag() {
   out.push(diagRow('Apps Script erişimi', acc, accMsg));
   /* 4 — API yanıtı */
   try {
-    const j = await callOnce({app: 'ABD', op: 'ping'});
-    if (j && j.ok) out.push(diagRow('API yanıtı', 'ok', 'Faz 3 API çalışıyor' + ((j.data && j.data.pinSet) ? ' · PIN tanımlı' : ' · PIN henüz belirlenmedi')));
+    const t0 = Date.now(); const j = await callOnce({app: 'ABD', op: 'ping'}); const ms = Date.now() - t0;
+    if (j && j.ok) out.push(diagRow('API yanıtı', ms > 6000 ? 'warn' : 'ok', 'Çalışıyor · ' + (ms / 1000).toFixed(1) + ' sn' + (j.ver ? ' · ' + j.ver : '') + ((j.data && j.data.pinSet) ? ' · PIN tanımlı' : ' · PIN henüz belirlenmedi')));
     else out.push(diagRow('API yanıtı', 'err', (j && (j.code || j.err)) || 'Bilinmeyen'));
   } catch (e) { out.push(diagRow('API yanıtı', 'err', e.code || e.message)); }
   /* 5–7 — cihaz, oturum, veri */
@@ -242,10 +242,10 @@ function start() {
   $('#tabs').innerHTML = TABS.map(t => `<a href="#/${t[0]}" data-t="${t[0]}">${ICON[t[0]]}${t[1]}</a>`).join(''); $('#tabs').style.display = 'flex';
   if (TG) { try { TG.BackButton.onClick(() => history.back()); } catch (e) {} }
   window.onhashchange = route; route();
-  setTimeout(() => read('sys').catch(() => {}), 1500);   /* kurum listesi ve ayarlar önceden gelsin (işlem formu için) */
-  /* V16.5: uygulamaya geri dönüldüğünde veri 45 sn'den eskiyse sessizce tazelenir. */
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - ST.lastOk > 45000 && ST.tok) route(); });
-  window.addEventListener('online', () => { if (ST.tok) route(); });
+  setTimeout(() => read('sys').catch(() => {}), 2500);   /* kurum listesi ve ayarlar önceden gelsin (işlem formu için) */
+  /* V16.6: geri dönüldüğünde veri 1 dk'dan eskiyse tüm sekmeler tek istekte tazelenir */
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - ST.lastOk > FRESH_MS && ST.tok) { load.force = true; route(); } });
+  window.addEventListener('online', () => { if (ST.tok) { load.force = true; route(); } });
 }
 function route() {
   const h = (location.hash || '#/pano').slice(2).split('/'), tab = h[0] || 'pano';
@@ -261,13 +261,38 @@ function stBadge(j) {
   if (j._offline) return `<span class="badge b-err" data-act="diag">ÇEVRİMDIŞI${j._at ? ' · ' + ago(j._at) : ''}</span>`;
   const d = j.data || {};
   const age = j._at ? ' <span class="mut mini">' + ago(j._at) + '</span>' : '';
+  if (d.liveAt) return '<span class="badge b-ok" data-act="refresh">CANLI · ' + esc(String(d.liveAt).slice(11, 16)) + '</span>' + age;
   return (d.fresh === false ? '<span class="badge b-old">ESKİ VERİ</span>' : '<span class="badge b-ok" data-act="refresh">GÜNCEL</span>') + age;
 }
+/* V16.6: tüm özetler tek istekte (sunucu V16.5+). Eski sunucuda 'all' yoksa her sekme kendi isteğine döner. */
+const ALL_OPS = ['dash', 'port', 'opps', 'intel', 'fin'], FRESH_MS = 60000;
+let ALLP = null, ALL_OK = true;
+function prefetchAll() {
+  if (!ALL_OK) return Promise.resolve(null);
+  if (ALLP) return ALLP;
+  ALLP = call('all', null, {retry: true}).then(j => {
+    if (!j || !j.ok || !j.data) { if (j && /Bilinmeyen/.test(j.err || '')) ALL_OK = false; return null; }
+    const at = Date.now();
+    ALL_OPS.forEach(k => { const x = j.data[k]; if (!x || x.data === undefined) return;
+      try { localStorage.setItem('c_' + k, JSON.stringify({ok: true, data: x.data, status: x.status || {}, ver: j.ver, asOf: j.asOf, _at: at})); } catch (e) {} });
+    return j;
+  }).finally(() => { ALLP = null; });
+  return ALLP;
+}
 async function load(op, body, render) {
+  const here = location.hash;
   const c = cached(op, body && body.t); if (c && c.ok) render(c, true);
-  try { const j = await read(op, body); if (!j.ok) { if (!c) page('Hata', '', `<div class="card">${esc(j.err || 'Hata')}<div class="btns"><button class="btn sec" data-act="diag">Bağlantı teşhisi</button><button class="btn" data-act="retry">Tekrar dene</button></div></div>`); return; } render(j, false); }
+  /* V16.6: 1 dakikadan yeni veri yeniden istenmez — sekme geçişi anında */
+  if (c && c.ok && c._at && Date.now() - c._at < FRESH_MS && !load.force) return;
+  load.force = false;
+  try {
+    let j = null;
+    if (!body && ALL_OPS.indexOf(op) >= 0) { try { if (await prefetchAll()) j = cached(op); } catch (e) { if (c) return; } }
+    if (!j) j = await read(op, body);
+    if (location.hash !== here) return;          /* kullanıcı başka sekmeye geçtiyse eski sayfayı çizme */
+    if (!j.ok) { if (!c) page('Hata', '', `<div class="card">${esc(j.err || 'Hata')}<div class="btns"><button class="btn sec" data-act="diag">Bağlantı teşhisi</button><button class="btn" data-act="retry">Tekrar dene</button></div></div>`); return; } render(j, false); }
   catch (e) {
-    if (c) return;
+    if (c || location.hash !== here) return;
     const code = e.code || '';
     page('Bağlantı kurulamadı', '', `<div class="card"><b>${esc(code || 'Hata')}</b><div class="sub" style="margin:6px 0 10px">${esc(FIX[code] || e.message)}</div>
       <div class="btns"><button class="btn sec" data-act="diag">Bağlantı teşhisi</button><button class="btn" data-act="retry">Tekrar dene</button></div></div>`);
@@ -508,7 +533,7 @@ function divSheet() {
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { location.hash = g.dataset.go; return; }
   const a = e.target.closest('[data-act]'); if (!a) return; const d = a.dataset;
-  ({ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: route, diag: () => showDiag(route), refresh: route}[d.act] || (() => {}))();
+  ({ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
 });
 /* V16.5: Telegram betiği önce yüklenir (yalnız Telegram içinde), sonra uygulama açılır. */
 loadTG().then(t => {
