@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '16.5.1';
+const APPV = '16.5.2';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -51,7 +51,7 @@ const FIX = {
   'AG-3': 'Sunucu 20 saniyede yanıt vermedi. Apps Script uyanırken ilk istek yavaş olabilir; tekrar deneyin.',
   'AD-1': 'Uygulama adresi kayıtlı değil. Sheets menüsünden 📱 Uygulama eşle ile yeni bağlantı alın.',
   'AD-2': 'Kayıtlı adres bir Apps Script dağıtım adresi değil. Yeniden eşleyin.',
-  'ER-1': 'Apps Script adresine ulaşılamadı. Sheets › Dağıt › Dağıtımları yönet bölümünde "Erişimi olan" ayarı Herkes olmalı.',
+  'ER-1': 'Bu adresteki dağıtım yanıt vermiyor; bağlantı eski (arşivlenmiş) bir dağıtıma ait olabilir. Sheets menüsünden 📱 Uygulama eşle ile yeni bağlantı alın. Dağıtımda "Erişimi olan" Herkes olmalı.',
   'ER-2': 'Adres bulunamadı (404). Yeni bir dağıtım oluşturulmuş olabilir; Sheets menüsünden yeniden eşleyin.',
   'ER-3': 'Erişim reddedildi. Dağıtımda "Erişimi olan: Herkes" ve "Yürüten: Ben" seçili olmalı.',
   'ER-4': 'Sunucu Google giriş sayfası döndürdü. Dağıtımda "Erişimi olan" ayarı Herkes değil.',
