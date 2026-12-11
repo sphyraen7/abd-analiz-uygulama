@@ -1,8 +1,8 @@
 /* ABD Analiz Merkezi — PWA (GitHub Pages + Telegram Mini App) · Faz 4
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
- * Depolama: API adresi + cihaz anahtarı (localStorage), oturum (sessionStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
+ * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '16.4.0';
+const APPV = '16.5.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -15,35 +15,103 @@ const pct = (x, d = 1) => isN(x) ? (x > 0 ? '+' : '') + fg(x, d) + '%' : '–';
 const cls = x => isN(x) ? (x > 0 ? 'pos' : x < 0 ? 'neg' : '') : '';
 const dmy = s => /^\d{4}-\d{2}-\d{2}/.test(String(s)) ? String(s).slice(8, 10) + '.' + String(s).slice(5, 7) + '.' + String(s).slice(0, 4) : String(s || '');
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-const TG = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData ? window.Telegram.WebApp : null;
+/* V16.5: iPhone yerel tarihi — toISOString() UTC verdiği için gece yarısı civarı bir gün kayardı. */
+const today10 = (d) => { d = d || new Date(); const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+const ago = ms => { if (!isN(ms)) return ''; const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 90 ? s + ' sn önce' : s < 5400 ? Math.round(s / 60) + ' dk önce' : s < 172800 ? Math.round(s / 3600) + ' sa önce' : Math.round(s / 86400) + ' gün önce'; };
+/* V16.5: Telegram betiği yalnız Telegram içinde yüklenir (her açılışta harici istek yapılmaz). */
+let TG = null;
+const inTG = () => /tgWebApp/.test(location.search + location.hash);
+function loadTG() {
+  if (!inTG()) return Promise.resolve(null);
+  return new Promise(res => { const s = document.createElement('script'); s.src = 'https://telegram.org/js/telegram-web-app.js';
+    s.onload = () => res(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData ? window.Telegram.WebApp : null); s.onerror = () => res(null);
+    document.head.appendChild(s); setTimeout(() => res(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData ? window.Telegram.WebApp : null), 6000); });
+}
+/* V16.5: oturum belirteci localStorage'da — iPhone'da ana ekran uygulaması kapanınca sessionStorage siliniyor,
+   her açılışta PIN isteniyordu. Süre sunucudaki ile aynı (6 saat) ve dolunca burada da silinir. */
+const LS = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
 const ST = {
-  get api() { return localStorage.getItem('api') || ''; }, set api(v) { localStorage.setItem('api', v); },
-  get dk() { return localStorage.getItem('dk') || ''; }, set dk(v) { v ? localStorage.setItem('dk', v) : localStorage.removeItem('dk'); },
-  get tok() { const u = +sessionStorage.getItem('until') || 0; return u > Date.now() ? sessionStorage.getItem('tok') : ''; },
-  setTok(t, u) { sessionStorage.setItem('tok', t); sessionStorage.setItem('until', String(u)); },
-  clearTok() { sessionStorage.removeItem('tok'); sessionStorage.removeItem('until'); }
+  get api() { return LS.get('api'); }, set api(v) { LS.set('api', v); },
+  get dk() { return LS.get('dk'); }, set dk(v) { LS.set('dk', v || null); },
+  get tok() { const u = +LS.get('until') || 0; if (u <= Date.now()) { if (u) ST.clearTok(); return ''; } return LS.get('tok'); },
+  get until() { return +LS.get('until') || 0; },
+  setTok(t, u) { LS.set('tok', t); LS.set('until', String(u)); },
+  clearTok() { LS.set('tok', null); LS.set('until', null); try { sessionStorage.removeItem('tok'); sessionStorage.removeItem('until'); } catch (e) {} },
+  get lastOk() { return +LS.get('lastOk') || 0; }, set lastOk(v) { LS.set('lastOk', String(v)); },
+  reset() { ['api', 'dk', 'tok', 'until', 'lastOk'].forEach(k => LS.set(k, null)); try { Object.keys(localStorage).filter(k => k.indexOf('c_') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) {} }
 };
-const theme = t => { document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); const m = $('meta[name=theme-color]'); if (m) m.content = t === 'light' ? '#F2F3F7' : '#0F1218'; };
-theme(localStorage.getItem('theme') || (TG && TG.colorScheme === 'light' ? 'light' : 'dark'));
+const theme = t => { document.documentElement.dataset.theme = t; LS.set('theme', t); const m = $('meta[name=theme-color]'); if (m) m.content = t === 'light' ? '#F2F3F7' : '#0F1218'; };
 function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 3200); }
-/* ---------- API ---------- */
+/* ---------- API ----------
+ * V16.5: her hata ayrı bir kod taşır (teşhis ekranı bu kodu açıklar); 20 sn zaman aşımı; okumalarda tek yeniden deneme. */
+const API_TMO = 20000;
+const FIX = {
+  'AG-1': 'Telefonun internet bağlantısı kapalı görünüyor. Wi-Fi veya mobil veriyi açıp tekrar deneyin.',
+  'AG-2': 'Uygulama dosyalarına ulaşılamadı. Ağ bağlantınızı kontrol edin.',
+  'AG-3': 'Sunucu 20 saniyede yanıt vermedi. Apps Script uyanırken ilk istek yavaş olabilir; tekrar deneyin.',
+  'AD-1': 'Uygulama adresi kayıtlı değil. Sheets menüsünden 📱 Uygulama eşle ile yeni bağlantı alın.',
+  'AD-2': 'Kayıtlı adres bir Apps Script dağıtım adresi değil. Yeniden eşleyin.',
+  'ER-1': 'Apps Script adresine ulaşılamadı. Sheets › Dağıt › Dağıtımları yönet bölümünde "Erişimi olan" ayarı Herkes olmalı.',
+  'ER-2': 'Adres bulunamadı (404). Yeni bir dağıtım oluşturulmuş olabilir; Sheets menüsünden yeniden eşleyin.',
+  'ER-3': 'Erişim reddedildi. Dağıtımda "Erişimi olan: Herkes" ve "Yürüten: Ben" seçili olmalı.',
+  'ER-4': 'Sunucu Google giriş sayfası döndürdü. Dağıtımda "Erişimi olan" ayarı Herkes değil.',
+  'YN-1': 'Sunucu yanıtı tanınmadı. Dağıt › Dağıtımları yönet › kalem simgesi › Sürüm: Yeni sürüm yapıp kaydedin.',
+  'CH-1': 'Bu cihaz eşli değil. Sheets menüsünden 📱 Uygulama eşle ile yeni bağlantı alın.',
+  'OT-1': 'Oturum süresi dolmuş. PIN girerek yeniden açın.'
+};
+function apiErr(code, msg) { const e = new Error(msg); e.code = code; return e; }
+async function tfetch(url, opt, tmo) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), tmo || API_TMO);
+  try { return await fetch(url, Object.assign({signal: c.signal, redirect: 'follow'}, opt || {})); } finally { clearTimeout(t); }
+}
+async function callOnce(payload) {
+  let r;
+  try { r = await tfetch(ST.api, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(payload)}); }
+  catch (e) {
+    if (e.name === 'AbortError') throw apiErr('AG-3', 'Sunucu yanıt vermedi (20 sn)');
+    if (navigator.onLine === false) throw apiErr('AG-1', 'İnternet bağlantısı yok');
+    throw apiErr('ER-1', 'Apps Script\'e ulaşılamadı');
+  }
+  if (r.status === 404) throw apiErr('ER-2', 'Adres bulunamadı (404)');
+  if (r.status === 401 || r.status === 403) throw apiErr('ER-3', 'Erişim reddedildi (' + r.status + ')');
+  if (!r.ok) throw apiErr('ER-' + r.status, 'Sunucu hatası (HTTP ' + r.status + ')');
+  const txt = await r.text();
+  try { return JSON.parse(txt); }
+  catch (e) {
+    if (/accounts\.google|<html|<!doctype/i.test(txt)) throw apiErr('ER-4', 'Google giriş sayfası döndü');
+    throw apiErr('YN-1', 'Yanıt JSON değil');
+  }
+}
 async function call(op, body, opt) {
   opt = opt || {};
-  if (!ST.api) throw new Error('API adresi yok');
+  if (!ST.api) throw apiErr('AD-1', 'Uygulama adresi kayıtlı değil');
   const payload = Object.assign({app: 'ABD', op, tok: ST.tok}, body || {});
-  let r;
-  try { r = await fetch(ST.api, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(payload), redirect: 'follow'}); }
-  catch (e) { throw new Error('Bağlantı yok'); }
-  let j; try { j = await r.json(); } catch (e) { throw new Error('Sunucu yanıtı okunamadı (web uygulaması dağıtımını kontrol edin)'); }
+  let j;
+  try { j = await callOnce(payload); }
+  catch (e) {
+    /* Yeniden deneme yalnız okumalarda: yazma isteği iki kez gitmesin. */
+    if (!opt.retry || /^(AD-1|ER-2|ER-3|ER-4)$/.test(e.code || '')) throw e;
+    await new Promise(s => setTimeout(s, 900));
+    j = await callOnce(payload);
+  }
+  ST.lastOk = Date.now();
   if (!j.ok && j.code === 'OTURUM' && !opt.noLock) { ST.clearTok(); showPin(); }
   return j;
 }
 async function read(op, body) {
   const key = 'c_' + op + (body && body.t ? '_' + body.t : '');
-  try { const j = await call(op, body); if (j.ok) { try { localStorage.setItem(key, JSON.stringify(j)); } catch (e) {} return j; } return j; }
-  catch (e) { const c = localStorage.getItem(key); if (c) { const j = JSON.parse(c); j._offline = true; return j; } throw e; }
+  try {
+    const j = await call(op, body, {retry: true});
+    if (j.ok) { j._at = Date.now(); try { localStorage.setItem(key, JSON.stringify(j)); } catch (e) {} }
+    return j;
+  } catch (e) {
+    const c = cachedKey(key);
+    if (c) { c._offline = true; c._err = e.code || ''; return c; }
+    throw e;
+  }
 }
-function cached(op, t) { try { return JSON.parse(localStorage.getItem('c_' + op + (t ? '_' + t : '')) || 'null'); } catch (e) { return null; } }
+function cachedKey(key) { try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : null; } catch (e) { try { localStorage.removeItem(key); } catch (x) {} return null; } }
+function cached(op, t) { return cachedKey('c_' + op + (t ? '_' + t : '')); }
 /* ---------- Kimlik ---------- */
 function parseLink(s) {
   try { const u = new URL(String(s).trim()); const api = u.searchParams.get('api') || ''; const m = /pair=([A-Za-z0-9]+)/.exec(u.hash || ''); return {api, code: m ? m[1].toUpperCase() : ''}; } catch (e) { return {}; }
@@ -55,20 +123,79 @@ function boot() {
   const q = new URL(location.href); const qa = q.searchParams.get('api'); if (qa) ST.api = qa;
   const L = parseLink(location.href);
   if (TG) { try { TG.ready(); TG.expand(); } catch (e) {} }
+  if (/^#\/tani/.test(location.hash)) return showDiag();
   if (!ST.api) return showSetup();
   if (L.code && !ST.dk && !TG) {
     if (isIOS() && !standalone()) return showIosInstall(location.href, L.code);
     return showPin({mode: 'pair', code: L.code});
   }
+  if (L.code && ST.dk && !TG) return showPin({mode: 'pair', code: L.code, again: true});   /* V16.5: eski cihaz anahtarı yeni eşlemeyi engellemesin */
   if (!ST.dk && !TG) return showSetup();
   if (!ST.tok) return showPin({mode: 'login'});
   start();
+}
+/* ---------- Bağlantı teşhisi (V16.5) ---------- */
+function diagRow(k, st, msg) { return {k, st, msg}; }
+async function runDiag() {
+  const out = [];
+  /* 1 — internet */
+  let net = navigator.onLine !== false;
+  if (net) { try { await tfetch('manifest.webmanifest?cb=' + Date.now(), {cache: 'no-store'}, 8000); } catch (e) { net = false; } }
+  out.push(diagRow('İnternet bağlantısı', net ? 'ok' : 'err', net ? 'Bağlı' : 'AG-1'));
+  /* 2 — adres */
+  const api = ST.api;
+  const okFmt = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(api);
+  out.push(diagRow('Uygulama adresi', api ? (okFmt ? 'ok' : 'warn') : 'err', !api ? 'AD-1' : okFmt ? '…' + api.slice(-14) : 'AD-2'));
+  if (!api || !net) { out.push(diagRow('Apps Script erişimi', 'skip', 'Önceki adım çözülmeli')); return out; }
+  /* 3 — Apps Script erişimi (doGet "OK" döndürür; giriş duvarı burada yakalanır) */
+  let acc = 'err', accMsg = 'ER-1';
+  try {
+    const r = await tfetch(api, {method: 'GET'}, 15000);
+    const t = (await r.text()).trim();
+    if (!r.ok) { accMsg = r.status === 404 ? 'ER-2' : 'ER-' + r.status; }
+    else if (/^OK/i.test(t)) { acc = 'ok'; accMsg = 'Dağıtım yanıt veriyor'; }
+    else if (/accounts\.google|<html|<!doctype/i.test(t)) { accMsg = 'ER-4'; }
+    else { acc = 'warn'; accMsg = 'Beklenmeyen yanıt: ' + t.slice(0, 40); }
+  } catch (e) { accMsg = e.name === 'AbortError' ? 'AG-3' : 'ER-1'; }
+  out.push(diagRow('Apps Script erişimi', acc, accMsg));
+  /* 4 — API yanıtı */
+  try {
+    const j = await callOnce({app: 'ABD', op: 'ping'});
+    if (j && j.ok) out.push(diagRow('API yanıtı', 'ok', 'Faz 3 API çalışıyor' + ((j.data && j.data.pinSet) ? ' · PIN tanımlı' : ' · PIN henüz belirlenmedi')));
+    else out.push(diagRow('API yanıtı', 'err', (j && (j.code || j.err)) || 'Bilinmeyen'));
+  } catch (e) { out.push(diagRow('API yanıtı', 'err', e.code || e.message)); }
+  /* 5–7 — cihaz, oturum, veri */
+  out.push(diagRow('Cihaz eşlemesi', TG ? 'ok' : ST.dk ? 'ok' : 'err', TG ? 'Telegram kimliği' : ST.dk ? 'Eşli (' + devName() + ')' : 'CH-1'));
+  out.push(diagRow('Oturum', ST.tok ? 'ok' : 'warn', ST.tok ? 'Geçerli · ' + new Date(ST.until).toLocaleTimeString('tr-TR').slice(0, 5) + '\'e kadar' : 'OT-1'));
+  const c = cached('pano');
+  out.push(diagRow('Veri güncelliği', c && c._at ? 'ok' : 'warn', c && c._at ? 'Son veri ' + ago(c._at) : 'Henüz veri alınmadı'));
+  out.push(diagRow('Son başarılı bağlantı', ST.lastOk ? 'ok' : 'warn', ST.lastOk ? ago(ST.lastOk) : 'Hiç'));
+  return out;
+}
+function showDiag(back) {
+  shell(`<div class="pin" style="justify-content:flex-start;padding-top:28px"><h1>Bağlantı teşhisi</h1>
+    <div class="card" style="width:100%;max-width:420px;text-align:left" id="dg"><span class="spin"></span></div>
+    <div class="btns" style="width:100%;max-width:420px"><button class="btn sec" id="again">Yeniden tara</button><button class="btn" id="back" style="flex:1">Geri</button></div>
+    <div class="btns" style="width:100%;max-width:420px"><button class="btn red full" id="rst">Uygulamayı sıfırla ve yeniden eşle</button></div>
+    <p class="hint">Sıfırlama yalnız bu telefondaki kaydı siler; Sheets'teki verilere dokunmaz.</p></div>`);
+  const paint = rows => { $('#dg').innerHTML = rows.map(r => {
+      const code = /^[A-Z]{2}-\d/.test(r.msg) ? r.msg : '';
+      const dot = r.st === 'ok' ? '<span class="badge b-ok">✓</span>' : r.st === 'warn' ? '<span class="badge b-old">!</span>' : r.st === 'skip' ? '<span class="badge b-mut">–</span>' : '<span class="badge b-err">✕</span>';
+      return `<div class="kv"><span>${esc(r.k)}</span><span>${dot}</span></div><div class="sub" style="margin:-4px 0 8px">${esc(code ? code + ' — ' + (FIX[code] || '') : r.msg)}</div>`;
+    }).join(''); };
+  const run = async () => { $('#dg').innerHTML = '<span class="spin"></span>'; paint(await runDiag()); };
+  $('#again').onclick = run;
+  $('#back').onclick = () => { if (/^#\/tani/.test(location.hash)) location.hash = ''; (back || boot)(); };
+  $('#rst').onclick = () => { if (!confirm('Bu telefondaki eşleme ve önbellek silinsin mi? Sheets verisi etkilenmez.')) return; ST.reset(); location.hash = ''; showSetup(); };
+  run();
 }
 function shell(html) { $('#app').innerHTML = html; $('#tabs').style.display = 'none'; }
 function showSetup() {
   shell(`<div class="pin"><h1>ABD Analiz Merkezi</h1><p>Eşleme gerekli. Sheets'te <b>menü › 📱 Uygulama eşle</b> ile aldığınız bağlantıyı aşağıya yapıştırın.</p>
   <textarea id="lnk" rows="4" placeholder="https://…?api=…#pair=…"></textarea><div class="btns" style="width:100%"><button class="btn sec" id="paste">Panodan yapıştır</button><button class="btn" id="go" style="flex:1">Devam</button></div>
-  <p class="hint">Telegram'dan açıyorsanız sohbetteki "📱 Uygulama" düğmesini kullanın.</p></div>`);
+  <p class="hint">Telegram'dan açıyorsanız sohbetteki "📱 Uygulama" düğmesini kullanın.</p>
+  <button class="btn sec" id="dg2" style="margin-top:6px">Bağlantı teşhisi</button></div>`);
+  $('#dg2').onclick = () => showDiag(showSetup);
   $('#paste').onclick = async () => { try { $('#lnk').value = await navigator.clipboard.readText(); } catch (e) { toast('Pano okunamadı — uzun basıp yapıştırın'); } };
   $('#go').onclick = () => { const L = parseLink($('#lnk').value); if (!L.api || !L.code) return toast('Bağlantı tanınmadı'); ST.api = L.api; showPin({mode: 'pair', code: L.code}); };
 }
@@ -83,9 +210,10 @@ function showIosInstall(link, code) {
 function showPin(o) {
   o = o || {mode: 'login'};
   const pair = o.mode === 'pair';
-  shell(`<div class="pin"><h1>${pair ? 'Cihazı eşle' : 'PIN'}</h1><p>${pair ? 'İlk eşlemede 6 haneli bir PIN belirleyin; önceden belirlediyseniz aynı PIN\'i girin.' : TG ? 'Telegram kimliğiniz doğrulandı. PIN\'inizi girin (ilk kez ise yeni PIN belirleyin).' : 'Oturum için 6 haneli PIN\'inizi girin.'}</p>
+  shell(`<div class="pin"><h1>${pair ? (o.again ? 'Yeniden eşle' : 'Cihazı eşle') : 'PIN'}</h1><p>${pair ? (o.again ? 'Bu telefon zaten eşliydi; yeni bağlantıyla yeniden eşleniyor. Mevcut PIN\'inizi girin.' : 'İlk eşlemede 6 haneli bir PIN belirleyin; önceden belirlediyseniz aynı PIN\'i girin.') : TG ? 'Telegram kimliğiniz doğrulandı. PIN\'inizi girin (ilk kez ise yeni PIN belirleyin).' : 'Oturum için 6 haneli PIN\'inizi girin.'}</p>
   <div class="dots">${'<i></i>'.repeat(6)}</div><div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-n="${n}">${n}</button>`).join('')}<button class="x" data-n="c">Temizle</button><button data-n="0">0</button><button class="x" data-n="b">⌫</button></div>
-  <p class="hint" id="msg"></p></div>`);
+  <p class="hint" id="msg"></p><button class="btn sec" id="dg3" style="margin-top:4px">Bağlantı teşhisi</button></div>`);
+  $('#dg3').onclick = () => showDiag(() => showPin(o));
   let pin = '';
   const dots = () => document.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('f', i < pin.length));
   document.querySelectorAll('.pad button').forEach(b => b.onclick = async () => {
@@ -115,6 +243,9 @@ function start() {
   if (TG) { try { TG.BackButton.onClick(() => history.back()); } catch (e) {} }
   window.onhashchange = route; route();
   setTimeout(() => read('sys').catch(() => {}), 1500);   /* kurum listesi ve ayarlar önceden gelsin (işlem formu için) */
+  /* V16.5: uygulamaya geri dönüldüğünde veri 45 sn'den eskiyse sessizce tazelenir. */
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - ST.lastOk > 45000 && ST.tok) route(); });
+  window.addEventListener('online', () => { if (ST.tok) route(); });
 }
 function route() {
   const h = (location.hash || '#/pano').slice(2).split('/'), tab = h[0] || 'pano';
@@ -125,11 +256,22 @@ function route() {
   F(h.slice(1));
 }
 function page(title, meta, body) { $('#app').innerHTML = `<header class="top"><h1>${esc(title)}</h1><div class="meta">${meta || ''}</div></header><main>${body}</main>`; }
-function stBadge(j) { if (!j) return ''; if (j._offline) return '<span class="badge b-err">ÇEVRİMDIŞI</span>'; const d = j.data || {}; return d.fresh === false ? '<span class="badge b-old">ESKİ VERİ</span>' : '<span class="badge b-ok">GÜNCEL</span>'; }
+function stBadge(j) {
+  if (!j) return '';
+  if (j._offline) return `<span class="badge b-err" data-act="diag">ÇEVRİMDIŞI${j._at ? ' · ' + ago(j._at) : ''}</span>`;
+  const d = j.data || {};
+  const age = j._at ? ' <span class="mut mini">' + ago(j._at) + '</span>' : '';
+  return (d.fresh === false ? '<span class="badge b-old">ESKİ VERİ</span>' : '<span class="badge b-ok" data-act="refresh">GÜNCEL</span>') + age;
+}
 async function load(op, body, render) {
   const c = cached(op, body && body.t); if (c && c.ok) render(c, true);
-  try { const j = await read(op, body); if (!j.ok) { if (!c) page('Hata', '', `<div class="card">${esc(j.err || 'Hata')}</div>`); return; } render(j, false); }
-  catch (e) { if (!c) page('Bağlantı yok', '', `<div class="card">${esc(e.message)}<div class="btns"><button class="btn" data-act="retry">Tekrar dene</button></div></div>`); }
+  try { const j = await read(op, body); if (!j.ok) { if (!c) page('Hata', '', `<div class="card">${esc(j.err || 'Hata')}<div class="btns"><button class="btn sec" data-act="diag">Bağlantı teşhisi</button><button class="btn" data-act="retry">Tekrar dene</button></div></div>`); return; } render(j, false); }
+  catch (e) {
+    if (c) return;
+    const code = e.code || '';
+    page('Bağlantı kurulamadı', '', `<div class="card"><b>${esc(code || 'Hata')}</b><div class="sub" style="margin:6px 0 10px">${esc(FIX[code] || e.message)}</div>
+      <div class="btns"><button class="btn sec" data-act="diag">Bağlantı teşhisi</button><button class="btn" data-act="retry">Tekrar dene</button></div></div>`);
+  }
 }
 /* ---------- Grafik bileşenleri ---------- */
 function tmColor(v, scale) { if (!isN(v)) return '#414554'; const x = v / (scale || 1); return x < -2.5 ? '#F63538' : x < -1.5 ? '#BF4045' : x < -0.25 ? '#8B444E' : x <= 0.25 ? '#414554' : x <= 1.5 ? '#35764E' : x <= 2.5 ? '#2F9E4F' : '#30CC5A'; }
@@ -305,21 +447,25 @@ function vMore(arg) {
         <div class="kv"><span>Günlük süre kotası</span><span class="num">${esc(d.budget ? d.budget.used + ' / ' + d.budget.lim + ' dk' : '–')}</span></div>${(d.phases || []).map(p => `<div class="kv"><span>Faz ${esc(p.k)}</span><span class="mini mut">${esc(p.at || '–')} ${p.sec ? '· ' + p.sec + ' sn' : ''}</span></div>`).join('')}</div>
       <div class="card"><h2>Cihazlar</h2>${(d.devices || []).map(x => `<div class="kv"><span>${esc(x.name)} <span class="mini mut">${esc(x.last || x.at || '')}</span></span><button class="tag t-sell" data-act="devdel" data-id="${esc(x.id)}">Kaldır</button></div>`).join('') || '<div class="empty">Cihaz yok</div>'}</div>
       <div class="card"><h2>Görünüm</h2><div class="seg"><button data-act="theme" data-v="dark" class="${document.documentElement.dataset.theme !== 'light' ? 'on' : ''}">Koyu</button><button data-act="theme" data-v="light" class="${document.documentElement.dataset.theme === 'light' ? 'on' : ''}">Açık</button></div>
-        <div class="btns"><button class="btn red" id="out">Çıkış</button></div><div class="hint">Sürüm ${esc(d.ver || '')} · uygulama ${APPV}</div></div>`); bind();
-    $('#saveSet').onclick = async () => { const els = document.querySelectorAll('[data-k]'); let n = 0, bad = []; for (const e of els) { const s = (d.settings || []).find(x => x.k === e.dataset.k); if (!s || String(s.v) === e.value) continue;
-      const r = await call('setting', {k: s.k, v: e.value, rid: rid()}); r.ok ? n++ : bad.push(s.label + ': ' + r.err); } toast(bad.length ? bad.join(' · ') : n ? '✓ ' + n + ' ayar kaydedildi' : 'Değişiklik yok'); };
+        <div class="btns"><button class="btn sec" data-act="diag">Bağlantı teşhisi</button><button class="btn red" id="out">Çıkış</button></div><div class="hint">Sürüm ${esc(d.ver || '')} · uygulama ${APPV} · son bağlantı ${esc(ago(ST.lastOk) || '–')}</div></div>`); bind();
+    $('#saveSet').onclick = async () => { const b = $('#saveSet'); if (b.disabled) return; b.disabled = true;
+      try { const els = document.querySelectorAll('[data-k]'); let n = 0, bad = []; for (const e of els) { const s = (d.settings || []).find(x => x.k === e.dataset.k); if (!s || String(s.v) === e.value) continue;
+        const r = await call('setting', {k: s.k, v: e.value, rid: rid()}); r.ok ? n++ : bad.push(s.label + ': ' + r.err); } toast(bad.length ? bad.join(' · ') : n ? '✓ ' + n + ' ayar kaydedildi' : 'Değişiklik yok'); }
+      catch (e) { toast((e.code ? e.code + ' — ' : '') + (FIX[e.code] || e.message), 6000); } finally { b.disabled = false; } };
     $('#out').onclick = async () => { try { await call('logout', {rid: rid()}); } catch (e) {} ST.clearTok(); showPin(); };
   });
 }
 /* ---------- Yazma işlemleri ---------- */
-async function askAI(ts) { const r = await call('ai', {t: ts, rid: rid()}); toast(r.ok ? r.msg : r.err); }
-async function watchAdd(t) { const r = await call('watchAdd', {t, rid: rid()}); toast(r.ok ? r.msg : r.err); }
-async function upd(k) { const r = await call('update', {cat: k, rid: rid()}); toast(r.ok ? r.msg : r.err, 4500); }
-async function devDel(id) { if (!confirm('Bu cihaz kaldırılsın mı?')) return; const r = await call('devDel', {id, rid: rid()}); toast(r.ok ? r.msg : r.err); route(); }
+/* V16.5: yazma işlemleri tek sarmalayıcıdan geçer — hata kodu kullanıcıya açıklamasıyla gösterilir. */
+async function wcall(op, body, ms) { try { const r = await call(op, body); toast(r.ok ? r.msg : r.err, ms); return r; } catch (e) { toast((e.code ? e.code + ' — ' : '') + (FIX[e.code] || e.message), 6000); return {ok: false}; } }
+async function askAI(ts) { await wcall('ai', {t: ts, rid: rid()}); }
+async function watchAdd(t) { await wcall('watchAdd', {t, rid: rid()}); }
+async function upd(k) { const r = await wcall('update', {cat: k, rid: rid()}, 4500); if (r.ok) setTimeout(route, 4000); }
+async function devDel(id) { if (!confirm('Bu cihaz kaldırılsın mı?')) return; await wcall('devDel', {id, rid: rid()}); route(); }
 function sheet(html) { const s = document.createElement('div'); s.className = 'sheet'; s.innerHTML = `<div>${html}</div>`; s.onclick = e => { if (e.target === s) s.remove(); }; document.body.appendChild(s); return s; }
 function brokersOpts() { const c = cached('sys'); const b = (c && c.data && c.data.brokers) || []; const last = (c && c.data && c.data.lastBroker) || ''; return b.map(x => `<option ${x === last ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option>BELİRTİLMEDİ</option>'; }
 function tradeSheet() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = today10();
   const rowHtml = i => `<div class="trow"><b class="mini mut">${i}. işlem</b><div class="grid3"><div><label class="f">Tarih</label><input type="date" data-f="date" value="${today}"></div><div><label class="f">Ticker</label><input data-f="t" autocapitalize="characters"></div>
     <div><label class="f">İşlem</label><select data-f="side"><option>AL</option><option>SAT</option><option>TEMETTÜ</option><option>BÖLÜNME</option></select></div></div>
     <div class="grid3"><div><label class="f">Adet (SAT: TÜMÜ)</label><input data-f="q" inputmode="decimal"></div><div><label class="f">Fiyat $</label><input data-f="px" inputmode="decimal"></div><div><label class="f">Komisyon $</label><input data-f="fee" inputmode="decimal"></div></div>
@@ -333,21 +479,41 @@ function tradeSheet() {
     $('#gko', s).innerHTML = h || '<div class="hint">Ticker girin</div>'; };
   if (!cached('sys')) read('sys').then(() => {}).catch(() => {});
   $('#addr', s).onclick = () => { if (n >= 5) return; n++; $('#trs', s).insertAdjacentHTML('beforeend', rowHtml(n)); };
-  $('#sv', s).onclick = async () => { const rows = [...s.querySelectorAll('.trow')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); return o; }).filter(o => o.t || o.q || o.px);
-    if (!rows.length) return toast('Form boş'); $('#sv', s).disabled = true; const r = await call('trade', {rows, rid: id}); $('#sv', s).disabled = false; toast(r.ok ? r.msg : r.err, 5000); if (r.ok) { s.remove(); } };
+  /* V16.5: tek gönderim kilidi + try/finally — hata olursa düğme kilitli kalmaz, girilen veriler durur. */
+  let busy = false;
+  $('#sv', s).onclick = async () => {
+    if (busy) return; const rows = [...s.querySelectorAll('.trow')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); return o; }).filter(o => o.t || o.q || o.px);
+    if (!rows.length) return toast('Form boş');
+    busy = true; const b = $('#sv', s); b.disabled = true; const lbl = b.textContent; b.textContent = 'Kaydediliyor…';
+    try { const r = await call('trade', {rows, rid: id}); toast(r.ok ? r.msg : r.err, 5000); if (r.ok) s.remove(); }
+    catch (e) { toast((e.code ? e.code + ' — ' : '') + (FIX[e.code] || e.message), 6000); }
+    finally { busy = false; b.disabled = false; b.textContent = lbl; }
+  };
 }
 function divSheet() {
-  const s = sheet(`<h3>Temettü gir</h3><div class="grid2"><div><label class="f">Tarih</label><input type="date" id="dd" value="${new Date().toISOString().slice(0, 10)}"></div><div><label class="f">Ticker</label><input id="dt" autocapitalize="characters"></div></div>
+  const s = sheet(`<h3>Temettü gir</h3><div class="grid2"><div><label class="f">Tarih</label><input type="date" id="dd" value="${today10()}"></div><div><label class="f">Ticker</label><input id="dt" autocapitalize="characters"></div></div>
     <div class="grid2"><div><label class="f">Brüt temettü $ (toplam)</label><input id="dg" inputmode="decimal"></div><div><label class="f">Stopaj $ (boşsa ayardaki %)</label><input id="dw" inputmode="decimal"></div></div>
     <label class="f">Kurum</label><select id="db">${brokersOpts()}</select><div class="btns"><button class="btn grn full" id="sv">KAYDET</button></div>`);
-  const id = rid();
-  $('#sv', s).onclick = async () => { const r = await call('div', {div: {date: $('#dd', s).value, t: $('#dt', s).value, gross: $('#dg', s).value, wh: $('#dw', s).value, broker: $('#db', s).value}, rid: id}); toast(r.ok ? r.msg : r.err, 5000); if (r.ok) s.remove(); };
+  const id = rid(); let busy = false;
+  $('#sv', s).onclick = async () => {
+    if (busy) return;
+    if (!$('#dt', s).value.trim()) return toast('Ticker girin');
+    busy = true; const b = $('#sv', s); b.disabled = true; const lbl = b.textContent; b.textContent = 'Kaydediliyor…';
+    try { const r = await call('div', {div: {date: $('#dd', s).value, t: $('#dt', s).value, gross: $('#dg', s).value, wh: $('#dw', s).value, broker: $('#db', s).value}, rid: id}); toast(r.ok ? r.msg : r.err, 5000); if (r.ok) s.remove(); }
+    catch (e) { toast((e.code ? e.code + ' — ' : '') + (FIX[e.code] || e.message), 6000); }
+    finally { busy = false; b.disabled = false; b.textContent = lbl; }
+  };
 }
 /* CSP: satır içi olay işleyicisi yok — tek tıklama dağıtıcısı */
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { location.hash = g.dataset.go; return; }
   const a = e.target.closest('[data-act]'); if (!a) return; const d = a.dataset;
-  ({ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: route}[d.act] || (() => {}))();
+  ({ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: route, diag: () => showDiag(route), refresh: route}[d.act] || (() => {}))();
 });
-if ('serviceWorker' in navigator && !TG) navigator.serviceWorker.register('sw.js').catch(() => {});
-boot();
+/* V16.5: Telegram betiği önce yüklenir (yalnız Telegram içinde), sonra uygulama açılır. */
+loadTG().then(t => {
+  TG = t;
+  theme(LS.get('theme') || (TG && TG.colorScheme === 'light' ? 'light' : 'dark'));
+  if ('serviceWorker' in navigator && !TG) navigator.serviceWorker.register('sw.js').catch(() => {});
+  boot();
+});
