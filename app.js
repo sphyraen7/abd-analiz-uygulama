@@ -20,7 +20,7 @@ const today10 = (d) => { d = d || new Date(); const p = n => String(n).padStart(
 const ago = ms => { if (!isN(ms)) return ''; const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 90 ? s + ' sn önce' : s < 5400 ? Math.round(s / 60) + ' dk önce' : s < 172800 ? Math.round(s / 3600) + ' sa önce' : Math.round(s / 86400) + ' gün önce'; };
 /* V16.5: Telegram betiği yalnız Telegram içinde yüklenir (her açılışta harici istek yapılmaz). */
 let TG = null;
-const inTG = () => /tgWebApp/.test(location.search + location.hash);
+const inTG = () => /tgWebApp/.test(location.search + location.hash) || !!window.TelegramWebviewProxy || /Telegram/i.test(navigator.userAgent);
 function loadTG() {
   if (!inTG()) return Promise.resolve(null);
   return new Promise(res => { const s = document.createElement('script'); s.src = 'https://telegram.org/js/telegram-web-app.js';
