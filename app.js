@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '16.6.0';
+const APPV = '17.0.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -265,7 +265,7 @@ function stBadge(j) {
   return (d.fresh === false ? '<span class="badge b-old">ESKİ VERİ</span>' : '<span class="badge b-ok" data-act="refresh">GÜNCEL</span>') + age;
 }
 /* V16.6: tüm özetler tek istekte (sunucu V16.5+). Eski sunucuda 'all' yoksa her sekme kendi isteğine döner. */
-const ALL_OPS = ['dash', 'port', 'opps', 'intel', 'fin'], FRESH_MS = 60000;
+const ALL_OPS = ['dash', 'port', 'opps', 'intel', 'fin', 'kur'], FRESH_MS = 60000;
 let ALLP = null, ALL_OK = true;
 function prefetchAll() {
   if (!ALL_OK) return Promise.resolve(null);
@@ -371,7 +371,8 @@ function vPort(arg) {
       <div class="kpi"><div class="l">BUGÜN</div><div class="v num ${cls(t.day)}">${usdS(t.day)}</div><div class="s">${t.rate ? tlS(t.day * t.rate) : ''}</div></div>
       <div class="kpi"><div class="l">AÇIK K/Z</div><div class="v num ${cls(t.pl)}">${usdS(t.pl)}</div><div class="s">${pct(t.plPct)} $ · ${pct(t.plTLPct)} TL</div></div>
       <div class="kpi"><div class="l">GERÇEKLEŞEN</div><div class="v num ${cls(t.real)}">${usdS(t.real)}</div><div class="s">${tlS(t.realTL)} · temettü ${usd(t.div)}</div></div></div>
-      <div class="seg" id="pseg"><button data-s="acik" class="${seg === 'acik' ? 'on' : ''}">Açık (${(d.pos || []).length})</button><button data-s="kapanan" class="${seg === 'kapanan' ? 'on' : ''}">Kapanan</button><button data-s="sektor" class="${seg === 'sektor' ? 'on' : ''}">Sektör · Risk</button></div>`;
+      <div class="seg" id="pseg"><button data-s="acik" class="${seg === 'acik' ? 'on' : ''}">Açık (${(d.pos || []).length})</button><button data-s="kapanan" class="${seg === 'kapanan' ? 'on' : ''}">Kapanan</button><button data-s="sektor" class="${seg === 'sektor' ? 'on' : ''}">Sektör · Risk</button><button data-s="kurum" class="${seg === 'kurum' ? 'on' : ''}">Kurumlar</button></div>`;
+    if (seg === 'kurum') { vKurum(head, j); return; }
     let body = '';
     const segP = 1; if (seg === 'acik') body = `<div class="card list">${(d.pos || []).map(p => `<div class="row" data-go="#/hisse/${esc(p.t)}"><div class="grow"><div><span class="tk">${esc(p.t)}</span> ${actTag(p.act)}</div>
         <div class="sub">${fg(p.sh, 2).replace(/,00$/, '')} lot · ort. ${usd(p.avg, 2)} · %${fg(p.w, 1)} · stop ${usd(p.stop, 2)}${p.stopSrc ? ' (' + esc(p.stopSrc) + ')' : ''}</div>${p.why && p.why[0] ? `<div class="sub">${esc(p.why[0])}</div>` : ''}${(d.thesis || {})[p.t] ? `<div class="sub amb">🧭 ${esc(d.thesis[p.t][0])}</div>` : ''}</div>
@@ -388,6 +389,43 @@ function vPort(arg) {
     $('#pseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/port/' + b.dataset.s; };
   });
 }
+/* ---------- V17: KURUMLAR (kurum × hesap) — Sheets 16 — KURUMLAR ile aynı veri ---------- */
+function vKurum(head, pj) {
+  const draw = (k, fromCache) => {
+    const K = (k && k.data) || null, sB = LS.get('kurB') || 'Tümü', sA = LS.get('kurA') || 'Tümü';
+    if (!K) { page('Portföy', stBadge(pj), head + '<div class="card empty">Kurum özeti henüz yok — Sheets\'te V17 güncellemesi çalıştırıldıktan sonraki ilk yenilemede gelir.</div>'); bindPseg(); return; }
+    const brs = [...new Set(K.brokers.map(x => x.b))].sort(), acs = K.accts || [];
+    const chips = (id, list, sel) => `<div class="chips" id="${id}">${['Tümü'].concat(list).map(x => `<button class="${x === sel ? 'on' : ''}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+    const B = K.brokers.filter(x => (sB === 'Tümü' || x.b === sB) && (sA === 'Tümü' || x.an === sA)), ks = new Set(B.map(x => x.k));
+    const sum = f => B.reduce((a, x) => a + (isN(x[f]) ? x[f] : 0), 0);
+    const v = sum('val'), cost = sum('cost'), pl = v - cost, hasK = isN(K.kur) && K.kur > 0, tlv = x => hasK ? tl(x) : 'kur yok', tlsv = x => hasK ? tlS(x) : '–';
+    const pos = (K.pos || []).filter(p => ks.has(p.k)), tr = (K.tr || []).filter(t => ks.has(t.k)).slice(0, 60);
+    const multi = acs.length > 1 && K.brokers.some(x => x.a > 1);
+    const lbl = k => { const x = K.brokers.find(y => y.k === k); return x ? (multi ? esc(x.an) + ' · ' : '') + esc(x.b) : esc(k); };
+    const fy = {}; B.forEach(x => (x.fy || []).forEach(y => { const o = fy[y.y] = fy[y.y] || {fb: 0, fs: 0, ftl: 0, vol: 0}; o.fb += y.fb || 0; o.fs += y.fs || 0; o.ftl += y.ftl || 0; o.vol += y.vol || 0; }));
+    const body = chips('kb', brs, sB) + (acs.length > 1 ? chips('ka', acs, sA) : '') +
+      `<div class="kpis"><div class="kpi"><div class="l">DEĞER</div><div class="v num">${usd(v)}</div><div class="s">${tlv(sum('valTL'))}</div></div>
+       <div class="kpi"><div class="l">AÇIK K/Z</div><div class="v num ${cls(pl)}">${usdS(pl)}</div><div class="s">${cost ? pct((v / cost - 1) * 100) : '–'} · ${tlsv(sum('valTL') - sum('costTL'))}</div></div>
+       <div class="kpi"><div class="l">GERÇEKLEŞEN</div><div class="v num ${cls(sum('real'))}">${usdS(sum('real'))}</div><div class="s">${tlS(sum('realTL'))}</div></div>
+       <div class="kpi"><div class="l">ÖDENEN KOMİSYON</div><div class="v num">${usd(sum('fee'), 2)}</div><div class="s">${tl(sum('feeTL'))} · ${sum('nB')} alış · ${sum('nS')} satış</div></div></div>` +
+      ((K.px || []).length ? `<div class="card"><h2>Kontrol bekleyen fiyatlar</h2>${K.px.map(x => `<div class="alert al2"><b>${esc(x.t)}</b> ${esc(dmy(x.d))} ${esc(x.side)} ${usd(x.px, 2)} — gün aralığı ${usd(x.lo, 2)}–${usd(x.hi, 2)}<div class="btns"><button class="btn sec" data-act="pxack" data-k="${esc(x.key)}">✓ Fiyat doğru</button></div></div>`).join('')}<div class="hint">Fiyat gerçekten doğruysa onaylayın; uyarı kalkar. Yanlışsa Sheets'te düzeltin.</div></div>` : '') +
+      `<div class="card list"><h2>Hisseler (${pos.length})</h2>${pos.map(p => `<div class="row" data-go="#/hisse/${esc(p.t)}"><div class="grow"><div><span class="tk">${esc(p.t)}</span> <span class="mut mini">${lbl(p.k)}</span></div>
+        <div class="sub">${fg(p.sh, 4).replace(/,?0+$/, '')} lot · ort. ${usd(p.avg, 2)} · ${usd(p.px, 2)}</div></div><div class="r"><div class="num">${usd(p.val)}</div><div class="num mini ${cls(p.pl)}">${usdS(p.pl)} · ${pct(p.plPct)}</div><div class="num mini ${cls(p.plTL)}">${tlS(p.plTL)}</div></div></div>`).join('') || '<div class="empty">Bu seçimde açık pozisyon yok</div>'}</div>` +
+      `<div class="card"><h2>Komisyon — yıllara göre</h2>${Object.keys(fy).sort().reverse().map(y => `<div class="kv"><span>${esc(y)}</span><span class="num">${usd(fy[y].fb + fy[y].fs, 2)} · ${tl(fy[y].ftl)} · hacmin %${fg(fy[y].vol ? (fy[y].fb + fy[y].fs) / fy[y].vol * 100 : 0, 2)}</span></div>`).join('') || '<div class="empty">Komisyon kaydı yok</div>'}</div>` +
+      `<div class="card list"><h2>İşlem geçmişi</h2>${tr.map(t => `<div class="row" style="cursor:default"><div class="grow"><div><span class="tk">${esc(t.t)}</span> <span class="tag ${t.s === 'SAT' ? 't-sell' : t.s === 'AL' ? 't-add' : 't-hold'}">${esc(t.s)}</span> <span class="mut mini">${esc(dmy(t.d))} · No ${esc(t.no)}</span></div>
+        <div class="sub">${lbl(t.k)} · ${isN(t.q) ? fg(t.q, 4).replace(/,?0+$/, '') + ' lot · ' : ''}${usd(t.px, 2)} · kom. ${usd(t.fee, 2)}</div></div><div class="r">${isN(t.pl) ? `<div class="num ${cls(t.pl)}">${usdS(t.pl)}</div><div class="num mini ${cls(t.plTL)}">${tlS(t.plTL)}</div>` : isN(t.amt) ? `<div class="num">${usd(t.amt, 2)}</div>` : ''}</div></div>`).join('') || '<div class="empty">İşlem yok</div>'}</div>` +
+      `<div class="card list"><h2>Son değişiklikler (defter)</h2>${(K.chg || []).slice(0, 25).map(c => `<div class="row" style="cursor:default"><div class="grow"><div class="mini"><b>${esc(c.t)}</b> No ${esc(c.no)} · ${esc(c.f)} <span class="mut">${esc(c.src)}</span></div>
+        <div class="sub">${esc(c.old || '—')} → ${esc(c.nw || '—')} · ${esc(c.at)}</div></div><div class="r">${/GERİ/.test(c.st) ? '<span class="tag t-hold">geri alındı</span>' : `<button class="btn sec" data-act="undo" data-id="${esc(c.id)}">↩ Geri al</button>`}</div></div>`).join('') || '<div class="empty">Kayıtlı değişiklik yok</div>'}</div>
+      <div class="hint">Güncelleme: ${esc(K.at || '')} · kur ${esc(K.kur ?? '–')}. Komisyon TL = işlem günü kuru; değer TL = güncel kur.</div>`;
+    page('Portföy', stBadge(k || pj), head + body); bindPseg();
+    const pick = (id, key) => { const el = $('#' + id); if (el) el.onclick = e => { const b = e.target.closest('button'); if (b) { LS.set(key, b.dataset.v); draw(k); } }; };
+    pick('kb', 'kurB'); pick('ka', 'kurA');
+  };
+  load('kur', null, draw);
+}
+function bindPseg() { const el = $('#pseg'); if (el) el.onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/port/' + b.dataset.s; }; }
+async function pxAck(key) { const r = await wcall('pxack', {key, rid: rid()}); if (r && r.ok) { load.force = true; setTimeout(route, 400); } }
+async function undoChg(id) { if (!confirm('Bu değişiklik geri alınsın mı? Defterdeki eski değer geri yazılır.')) return; const r = await wcall('undo', {id, rid: rid()}, 5000); if (r && r.ok) { load.force = true; setTimeout(route, 400); } }
 /* ---------- FIRSATLAR ---------- */
 function oppCard(c, kind) {
   return `<div class="trow"><div class="row" style="border:0;padding:0" data-go="#/hisse/${esc(c.t)}"><div class="grow"><div><span class="tk">${esc(c.t)}</span> ${decTag(c.dec)} <span class="tag t-src">${esc(c.src || 'FINVIZ')}</span></div>
@@ -433,6 +471,9 @@ function vHisse(arg) {
         <div class="kv mini"><span>Stop</span><span class="num neg">${usd(d.plan.stop, 2)}</span></div>${d.plan.exit.map(e => `<div class="kv mini"><span>Çıkış %${e.pct} · ${esc(e.txt)}</span><span class="num">${e.px ? usd(e.px, 2) : '—'}</span></div>`).join('')}</div>` : ''}
       <div class="card"><h2>Uzun vade ${decTag(lt.dec)} <span class="num">${esc(lt.score ?? '–')}</span></h2>${radar(lt.radar || [], '#3CC47C')}<div class="hint">${esc(lt.prof || '')}${(lt.notes || []).length ? ' · ' + esc(lt.notes.slice(0, 3).join(' · ')) : ''}</div></div>
       <div class="card"><h2>Yapay zekâ ${a && a.aks ? actTag(a.aks) : ''}</h2>${a ? `<div class="sum ai">${esc(a.ozet)}</div>${a.tek ? `<div class="sum"><b>Teknik:</b> ${esc(a.tek)}</div>` : ''}${a.tem ? `<div class="sum"><b>Temel:</b> ${esc(a.tem)}</div>` : ''}${a.kat ? `<div class="sum"><b>Katalizör:</b> ${esc(a.kat)}</div>` : ''}${a.boga ? `<div class="sum pos"><b>Boğa:</b> ${esc(a.boga)}</div>` : ''}${a.ayi ? `<div class="sum neg"><b>Ayı:</b> ${esc(a.ayi)}</div>` : ''}<div class="hint">${esc(a.prov)} · ${esc(a.date)} · güven ${esc(a.guven || '–')} · puanı değiştirmez, yatırım tavsiyesi değildir</div>` : '<div class="empty">Güncel AI yorumu yok — "AI iste" ile isteyin</div>'}</div>
+      ${d.ext ? `<div class="card"><h2>Dış görüş <span class="mut" style="text-transform:none">kendi hesabınızda açılır</span></h2>
+        <div class="btns"><a class="btn sec" href="https://chatgpt.com/?q=${encodeURIComponent(d.ext)}" target="_blank" rel="noopener">ChatGPT ↗</a><a class="btn sec" href="https://claude.ai/new?q=${encodeURIComponent(d.ext)}" target="_blank" rel="noopener">Claude ↗</a><button class="btn sec" data-act="gem" data-t="${esc(d.t)}">Gemini (kopyala + aç)</button></div>
+        ${d.extNote ? `<div class="sum">📝 ${esc(d.extNote.txt)}<div class="hint">${esc(d.extNote.d)}</div></div>` : ''}<div class="hint">Soruya yalnız hisse verisi ve sistem görüşü girer (maliyet, K/Z, lot girmez). Yanıt sistem kararını değiştirmez.</div></div>` : ''}
       <div class="card"><h2>Teknik · Temel</h2><div class="grid2 mini">
         <div><div class="kv"><span>RSI</span><span class="num">${fg(te.rsi, 0)}</span></div><div class="kv"><span>SMA50 / 200</span><span class="num">${pct(te.s50)} / ${pct(te.s200)}</span></div><div class="kv"><span>RS (1–99)</span><span class="num">${esc(te.rs ?? '–')}</span></div><div class="kv"><span>ATR %</span><span class="num">${fg(te.atr, 1)}</span></div><div class="kv"><span>1 yıl</span><span class="num ${cls(te.pY)}">${pct(te.pY)}</span></div></div>
         <div><div class="kv"><span>F/K · ileri</span><span class="num">${fg(fu.pe, 1)} · ${fg(fu.fpe, 1)}</span></div><div class="kv"><span>PEG</span><span class="num">${fg(fu.peg, 2)}</span></div><div class="kv"><span>ROE</span><span class="num">${pct(fu.roe)}</span></div><div class="kv"><span>Satış çeyrek</span><span class="num">${pct(fu.salesQ)}</span></div><div class="kv"><span>Short float</span><span class="num">${fg(fu.shortF, 1)}%</span></div></div></div>
@@ -483,11 +524,17 @@ function vMore(arg) {
 /* ---------- Yazma işlemleri ---------- */
 /* V16.5: yazma işlemleri tek sarmalayıcıdan geçer — hata kodu kullanıcıya açıklamasıyla gösterilir. */
 async function wcall(op, body, ms) { try { const r = await call(op, body); toast(r.ok ? r.msg : r.err, ms); return r; } catch (e) { toast((e.code ? e.code + ' — ' : '') + (FIX[e.code] || e.message), 6000); return {ok: false}; } }
+async function gemini(t) {
+  const c = cached('stock', t), q = c && c.data && c.data.ext; if (!q) return toast('Soru hazır değil');
+  try { await navigator.clipboard.writeText(q); toast('Soru kopyalandı — Gemini\'de yapıştırın', 4000); } catch (e) { toast('Kopyalanamadı — soruyu Sheets Hisse Detay\'dan alın'); }
+  const u = 'https://gemini.google.com/app'; if (TG) { try { TG.openLink(u); return; } catch (e) {} } window.open(u, '_blank', 'noopener');
+}
 async function askAI(ts) { await wcall('ai', {t: ts, rid: rid()}); }
 async function watchAdd(t) { await wcall('watchAdd', {t, rid: rid()}); }
 async function upd(k) { const r = await wcall('update', {cat: k, rid: rid()}, 4500); if (r.ok) setTimeout(route, 4000); }
 async function devDel(id) { if (!confirm('Bu cihaz kaldırılsın mı?')) return; await wcall('devDel', {id, rid: rid()}); route(); }
 function sheet(html) { const s = document.createElement('div'); s.className = 'sheet'; s.innerHTML = `<div>${html}</div>`; s.onclick = e => { if (e.target === s) s.remove(); }; document.body.appendChild(s); return s; }
+function acctsOpts() { const c = cached('sys'), p = cached('port'); const d = (c && c.data) || {}, pd = (p && p.data) || {}; const a = d.accts || pd.accts || ['Hesap 1', 'Hesap 2'], last = d.lastAcct || pd.lastAcct || a[0]; return a.map(x => `<option ${x === last ? 'selected' : ''}>${esc(x)}</option>`).join(''); }
 function brokersOpts() { const c = cached('sys'); const b = (c && c.data && c.data.brokers) || []; const last = (c && c.data && c.data.lastBroker) || ''; return b.map(x => `<option ${x === last ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option>BELİRTİLMEDİ</option>'; }
 function tradeSheet() {
   const today = today10();
@@ -495,7 +542,7 @@ function tradeSheet() {
     <div><label class="f">İşlem</label><select data-f="side"><option>AL</option><option>SAT</option><option>TEMETTÜ</option><option>BÖLÜNME</option></select></div></div>
     <div class="grid3"><div><label class="f">Adet (SAT: TÜMÜ)</label><input data-f="q" inputmode="decimal"></div><div><label class="f">Fiyat $</label><input data-f="px" inputmode="decimal"></div><div><label class="f">Komisyon $</label><input data-f="fee" inputmode="decimal"></div></div>
     <div class="grid3"><div><label class="f">Kurum</label><select data-f="broker">${brokersOpts()}</select></div><div><label class="f">Strateji</label><select data-f="strat"><option>UZUN VADE</option><option>SWING</option></select></div><div><label class="f">Giriş stopu $</label><input data-f="stop" inputmode="decimal"></div></div>
-    <label class="f">Tez / not</label><input data-f="note"></div>`;
+    <div class="grid2"><div><label class="f">Hesap</label><select data-f="acct">${acctsOpts()}</select></div><div><label class="f">Tez / not</label><input data-f="note"></div></div></div>`;
   let n = 1; const id = rid();
   const s = sheet(`<h3>İşlem gir</h3><div id="trs">${rowHtml(1)}</div><div class="btns"><button class="btn sec" id="addr">+ satır</button><button class="btn sec" id="gk">Kontrol et</button><button class="btn grn" id="sv" style="flex:1">KAYDET</button></div><div id="gko"></div><div class="hint">Tüm satırlar birlikte doğrulanır; biri hatalıysa hiçbiri yazılmaz.</div>`);
   $('#gk', s).onclick = async () => { const rows = [...s.querySelectorAll('.trow')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); return o; }).filter(o => o.t);
@@ -518,13 +565,13 @@ function tradeSheet() {
 function divSheet() {
   const s = sheet(`<h3>Temettü gir</h3><div class="grid2"><div><label class="f">Tarih</label><input type="date" id="dd" value="${today10()}"></div><div><label class="f">Ticker</label><input id="dt" autocapitalize="characters"></div></div>
     <div class="grid2"><div><label class="f">Brüt temettü $ (toplam)</label><input id="dg" inputmode="decimal"></div><div><label class="f">Stopaj $ (boşsa ayardaki %)</label><input id="dw" inputmode="decimal"></div></div>
-    <label class="f">Kurum</label><select id="db">${brokersOpts()}</select><div class="btns"><button class="btn grn full" id="sv">KAYDET</button></div>`);
+    <div class="grid2"><div><label class="f">Kurum</label><select id="db">${brokersOpts()}</select></div><div><label class="f">Hesap</label><select id="da">${acctsOpts()}</select></div></div><div class="btns"><button class="btn grn full" id="sv">KAYDET</button></div>`);
   const id = rid(); let busy = false;
   $('#sv', s).onclick = async () => {
     if (busy) return;
     if (!$('#dt', s).value.trim()) return toast('Ticker girin');
     busy = true; const b = $('#sv', s); b.disabled = true; const lbl = b.textContent; b.textContent = 'Kaydediliyor…';
-    try { const r = await call('div', {div: {date: $('#dd', s).value, t: $('#dt', s).value, gross: $('#dg', s).value, wh: $('#dw', s).value, broker: $('#db', s).value}, rid: id}); toast(r.ok ? r.msg : r.err, 5000); if (r.ok) s.remove(); }
+    try { const r = await call('div', {div: {date: $('#dd', s).value, t: $('#dt', s).value, gross: $('#dg', s).value, wh: $('#dw', s).value, broker: $('#db', s).value, acct: $('#da', s).value}, rid: id}); toast(r.ok ? r.msg : r.err, 5000); if (r.ok) s.remove(); }
     catch (e) { toast((e.code ? e.code + ' — ' : '') + (FIX[e.code] || e.message), 6000); }
     finally { busy = false; b.disabled = false; b.textContent = lbl; }
   };
@@ -533,7 +580,7 @@ function divSheet() {
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { location.hash = g.dataset.go; return; }
   const a = e.target.closest('[data-act]'); if (!a) return; const d = a.dataset;
-  ({ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
+  ({pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
 });
 /* V16.5: Telegram betiği önce yüklenir (yalnız Telegram içinde), sonra uygulama açılır. */
 loadTG().then(t => {

@@ -32,7 +32,12 @@ main{padding:0 12px 16px}
 .t-add{background:var(--grnbg);color:var(--grn)}.t-hold{background:var(--card2);color:var(--mut)}.t-trim{background:var(--ambbg);color:var(--amb)}.t-sell{background:var(--redbg);color:var(--red)}.t-src{background:var(--card2);color:var(--acc)}
 .alert{padding:8px 10px;border-radius:10px;margin:6px 0;font-size:13px}.al3{background:var(--redbg);color:var(--red)}.al2{background:var(--ambbg);color:var(--amb)}.al1{background:var(--card2);color:var(--txt)}
 .bar{height:6px;border-radius:4px;background:var(--card2);overflow:hidden}.bar i{display:block;height:100%}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+/* V17: iPhone'da tarih alanı ızgaradan taşıyordu (Safari tarih kutusuna içerik genişliği verir) */
+input[type=date]{min-width:0;max-width:100%;width:100%;-webkit-appearance:none;appearance:none;min-height:42px;text-align:left;display:block}
+input[type=date]::-webkit-date-and-time-value{text-align:left}
+.grid2>div,.grid3>div{min-width:0}
+.chips{display:flex;gap:6px;overflow-x:auto;margin:8px 0;padding-bottom:2px;-webkit-overflow-scrolling:touch}.chips button{flex:0 0 auto;padding:6px 12px;border-radius:20px;background:var(--card2);color:var(--mut);font-size:13px;font-weight:600;white-space:nowrap}.chips button.on{background:var(--acc);color:#fff}
 .kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.kv:last-child{border:0}.kv span:first-child{color:var(--mut)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 14px;border-radius:12px;background:var(--acc);color:#fff;font-weight:600;font-size:14px}
 .btn.sec{background:var(--card2);color:var(--txt)}.btn.grn{background:var(--grn);color:#06140C}.btn.red{background:var(--redbg);color:var(--red)}.btn.full{width:100%}.btn:disabled{opacity:.5}
