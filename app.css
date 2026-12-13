@@ -61,3 +61,9 @@ label.f{display:block;font-size:11px;color:var(--mut);margin:8px 0 3px;font-weig
 .trow{background:var(--card);border-radius:12px;padding:10px;margin:8px 0}
 .mini{font-size:12px}
 @media (min-width:760px){main{max-width:760px;margin:0 auto}.kpis{grid-template-columns:repeat(4,1fr)}}
+
+/* V17.4: dış yapay zekâ görüşü */
+.aixi{flex:none;width:34px;height:34px;margin-left:6px;border-radius:50%;border:1px solid var(--line);background:var(--card2);font-size:16px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.aixi:active{transform:scale(.94)}
+.aixpre summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:12px}
+.aixpre pre{white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,monospace;max-height:42vh;overflow:auto;background:var(--card2);border:1px solid var(--line);padding:10px;border-radius:10px;margin:8px 0 0}

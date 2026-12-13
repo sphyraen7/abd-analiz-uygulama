@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '17.0.0';
+const APPV = '17.4.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -374,9 +374,13 @@ function vPort(arg) {
       <div class="seg" id="pseg"><button data-s="acik" class="${seg === 'acik' ? 'on' : ''}">Açık (${(d.pos || []).length})</button><button data-s="kapanan" class="${seg === 'kapanan' ? 'on' : ''}">Kapanan</button><button data-s="sektor" class="${seg === 'sektor' ? 'on' : ''}">Sektör · Risk</button><button data-s="kurum" class="${seg === 'kurum' ? 'on' : ''}">Kurumlar</button></div>`;
     if (seg === 'kurum') { vKurum(head, j); return; }
     let body = '';
-    const segP = 1; if (seg === 'acik') body = `<div class="card list">${(d.pos || []).map(p => `<div class="row" data-go="#/hisse/${esc(p.t)}"><div class="grow"><div><span class="tk">${esc(p.t)}</span> ${actTag(p.act)}</div>
+    const nSw = (d.pos || []).filter(p => /SWING/.test(p.strat || '')).length, nLt = (d.pos || []).filter(p => /UZUN/.test(p.strat || '')).length;
+    const aiCard = (d.pos || []).length ? `<div class="card"><h2>💬 Yapay zekâ görüşü <span class="mut" style="text-transform:none">ChatGPT · Claude · Gemini</span></h2>
+      <div class="btns" style="margin-top:4px">${aiBtn('port', '', '', 'Tüm portföy', ' ')}${nSw ? aiBtn('port', 'sw', '', 'Swing pozisyonlar (' + nSw + ')') : ''}${nLt ? aiBtn('port', 'lt', '', 'Uzun vade (' + nLt + ')') : ''}</div>
+      <div class="hint">Adet, ortalama maliyet, stop/hedef, risk, sektör ve makro verisiyle hazır soru. Tek pozisyon için satırdaki 💬.</div></div>` : '';
+    const segP = 1; if (seg === 'acik') body = aiCard + `<div class="card list">${(d.pos || []).map(p => `<div class="row" data-go="#/hisse/${esc(p.t)}"><div class="grow"><div><span class="tk">${esc(p.t)}</span> ${actTag(p.act)}</div>
         <div class="sub">${fg(p.sh, 2).replace(/,00$/, '')} lot · ort. ${usd(p.avg, 2)} · %${fg(p.w, 1)} · stop ${usd(p.stop, 2)}${p.stopSrc ? ' (' + esc(p.stopSrc) + ')' : ''}</div>${p.why && p.why[0] ? `<div class="sub">${esc(p.why[0])}</div>` : ''}${(d.thesis || {})[p.t] ? `<div class="sub amb">🧭 ${esc(d.thesis[p.t][0])}</div>` : ''}</div>
-        <div class="r"><div class="num">${usd(p.v)}</div><div class="num mini ${cls(p.pl)}">${usdS(p.pl)} · ${pct(p.plPct)}</div><div class="num mini ${cls(p.day)}">bugün ${pct(p.day, 2)}</div></div></div>`).join('') || '<div class="empty">Açık pozisyon yok</div>'}</div>
+        <div class="r"><div class="num">${usd(p.v)}</div><div class="num mini ${cls(p.pl)}">${usdS(p.pl)} · ${pct(p.plPct)}</div><div class="num mini ${cls(p.day)}">bugün ${pct(p.day, 2)}</div></div>${aiIco('pos', '', p.t)}</div>`).join('') || '<div class="empty">Açık pozisyon yok</div>'}</div>
         <div class="btns"><button class="btn grn" data-act="trade">+ İşlem gir</button><button class="btn sec" data-act="div">+ Temettü</button></div>`;
     else if (seg === 'kapanan') body = `<div class="card list">${(d.closed || []).map(c => `<div class="row"><div class="grow"><div><span class="tk">${esc(c.t)}</span> <span class="mut mini">${esc(dmy(c.d))} · ${esc(c.br || '')}</span></div>
         <div class="sub">${fg(c.q, 2).replace(/,00$/, '')} lot · ${usd(c.avg, 2)} → ${usd(c.px, 2)}${isN(c.hold) ? ' · ' + c.hold + ' gün' : ''}${isN(c.R) ? ' · ' + fg(c.R, 1) + 'R' : ''}</div></div>
@@ -427,23 +431,24 @@ function bindPseg() { const el = $('#pseg'); if (el) el.onclick = e => { const b
 async function pxAck(key) { const r = await wcall('pxack', {key, rid: rid()}); if (r && r.ok) { load.force = true; setTimeout(route, 400); } }
 async function undoChg(id) { if (!confirm('Bu değişiklik geri alınsın mı? Defterdeki eski değer geri yazılır.')) return; const r = await wcall('undo', {id, rid: rid()}, 5000); if (r && r.ok) { load.force = true; setTimeout(route, 400); } }
 /* ---------- FIRSATLAR ---------- */
-function oppCard(c, kind) {
+function oppCard(c, kind, seg) {
   return `<div class="trow"><div class="row" style="border:0;padding:0" data-go="#/hisse/${esc(c.t)}"><div class="grow"><div><span class="tk">${esc(c.t)}</span> ${decTag(c.dec)} <span class="tag t-src">${esc(c.src || 'FINVIZ')}</span></div>
     <div class="sub">${esc(c.co)} · ${esc(c.setup || '')}</div></div><div class="r"><div class="num" style="font-size:20px;font-weight:700">${esc(c.score ?? '–')}</div><div class="num mini ${cls(c.chg)}">${pct(c.chg, 2)}</div></div></div>
     <div class="grid3 mini num" style="margin-top:6px"><div><span class="mut">Giriş</span><br>${usd(c.entry, 2)}</div><div><span class="mut">Stop</span><br>${usd(c.stop, 2)}</div><div><span class="mut">Hedef</span><br>${usd(c.t1, 2)}${isN(c.rr) ? ' · ' + fg(c.rr, 1) + 'R' : ''}</div></div>
     ${c.ai && c.ai.ozet ? `<div class="sum ai">${esc(c.ai.ozet)}</div>` : c.sum ? `<div class="sum">${esc(c.sum)}</div>` : ''}
-    <div class="btns"><button class="btn sec" data-act="ai" data-t="${esc(c.t)}">🤖 AI iste</button><button class="btn sec" data-act="watch" data-t="${esc(c.t)}">+ İzle</button>${isN(c.dE) && c.dE >= 0 && c.dE <= 10 ? `<span class="tag t-trim" style="align-self:center">bilanço ${c.dE} gün</span>` : ''}</div></div>`;
+    <div class="btns">${aiBtn('cand', seg || kind, c.t, "AI'ya sor")}<button class="btn sec" data-act="ai" data-t="${esc(c.t)}">🤖 AI iste</button><button class="btn sec" data-act="watch" data-t="${esc(c.t)}">+ İzle</button>${isN(c.dE) && c.dE >= 0 && c.dE <= 10 ? `<span class="tag t-trim" style="align-self:center">bilanço ${c.dE} gün</span>` : ''}</div></div>`;
 }
 function vFirsat(arg) {
   load('opps', null, (j) => {
     const d = j.data || {}, seg = arg[0] || 'swing';
     const S = [['swing', 'Swing'], ['uzun', 'Uzun vade'], ['izleme', 'İzleme'], ['tarama', 'Taramalar'], ['tv', 'TradingView']];
     let body = '';
-    if (seg === 'swing') body = (d.sw || []).map(c => oppCard(c, 'sw')).join('') || '<div class="card empty">Bugün swing adayı yok</div>';
-    else if (seg === 'uzun') body = (d.lt || []).map(c => oppCard(c, 'lt')).join('') || '<div class="card empty">Bugün uzun vade adayı yok</div>';
-    else if (seg === 'izleme') body = (d.watch || []).map(c => oppCard(c, 'sw')).join('') || '<div class="card empty">İzleme listesi boş</div>';
-    else if (seg === 'tarama') body = `<div class="card list">${(d.scans || []).map(s => `<div class="row"><div class="grow"><div><span class="tk">${esc(s.code)}</span> ${esc(s.name)}</div><div class="sub">${(s.top || []).map(t => `<a href="#/hisse/${esc(t)}">${esc(t)}</a>`).join(' · ') || '—'}</div></div><div class="r num">${s.n}</div></div>`).join('')}</div>`;
-    else body = `<div class="card list">${(d.tv || []).map(e => `<div class="row" data-go="#/hisse/${esc(e.t)}"><div class="grow"><div><span class="tk">${esc(e.t)}</span> <span class="tag t-src">${esc(e.sig)}</span></div><div class="sub">${esc(e.at)} · ${esc(e.tf || '')} · ${esc(e.strat || '')}</div></div><div class="r num">${usd(e.px, 2)}</div></div>`).join('') || '<div class="empty">TradingView alarmı yok</div>'}</div>`;
+    const aiTop = (s, lbl, n) => n ? `<div class="card"><div class="btns" style="margin-top:0">${aiBtn('list', s, '', lbl, ' ')}</div><div class="hint">Listeyi portföyünüze göre değerlendiren hazır soru (ChatGPT · Claude · Gemini). Tek hisse için kartlardaki 💬.</div></div>` : '';
+    if (seg === 'swing') body = aiTop('sw', 'Swing listesini AI\'ya sor', (d.sw || []).length) + ((d.sw || []).map(c => oppCard(c, 'sw', 'sw')).join('') || '<div class="card empty">Bugün swing adayı yok</div>');
+    else if (seg === 'uzun') body = aiTop('lt', 'Uzun vade listesini AI\'ya sor', (d.lt || []).length) + ((d.lt || []).map(c => oppCard(c, 'lt', 'lt')).join('') || '<div class="card empty">Bugün uzun vade adayı yok</div>');
+    else if (seg === 'izleme') body = aiTop('watch', 'İzleme listemi AI\'ya sor', (d.watch || []).length) + ((d.watch || []).map(c => oppCard(c, 'sw', 'watch')).join('') || '<div class="card empty">İzleme listesi boş</div>');
+    else if (seg === 'tarama') body = `<div class="card list">${(d.scans || []).map(s => `<div class="row" style="cursor:default"><div class="grow"><div><span class="tk">${esc(s.code)}</span> ${esc(s.name)}</div><div class="sub">${(s.top || []).map(t => `<a href="#/hisse/${esc(t)}">${esc(t)}</a>`).join(' · ') || '—'}</div></div><div class="r num">${s.n}</div>${(s.top || []).length ? aiIco('list', 'scan:' + s.code, '') : ''}</div>`).join('')}</div><div class="hint" style="margin:0 4px">💬 bir taramanın en üst sonuçlarını, taramanın amacına ve portföyünüze göre değerlendiren soruyu hazırlar.</div>`;
+    else body = aiTop('tv', 'Sinyalleri AI\'ya sor (temel + portföy)', (d.tv || []).length) + `<div class="card list">${(d.tv || []).map(e => `<div class="row" data-go="#/hisse/${esc(e.t)}"><div class="grow"><div><span class="tk">${esc(e.t)}</span> <span class="tag t-src">${esc(e.sig)}</span></div><div class="sub">${esc(e.at)} · ${esc(e.tf || '')} · ${esc(e.strat || '')}</div></div><div class="r num">${usd(e.px, 2)}</div>${aiIco('cand', 'tv', e.t)}</div>`).join('') || '<div class="empty">TradingView alarmı yok</div>'}</div>`;
     page('Fırsatlar', stBadge(j), `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>${body}`);
     $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; };
   });
@@ -471,9 +476,9 @@ function vHisse(arg) {
         <div class="kv mini"><span>Stop</span><span class="num neg">${usd(d.plan.stop, 2)}</span></div>${d.plan.exit.map(e => `<div class="kv mini"><span>Çıkış %${e.pct} · ${esc(e.txt)}</span><span class="num">${e.px ? usd(e.px, 2) : '—'}</span></div>`).join('')}</div>` : ''}
       <div class="card"><h2>Uzun vade ${decTag(lt.dec)} <span class="num">${esc(lt.score ?? '–')}</span></h2>${radar(lt.radar || [], '#3CC47C')}<div class="hint">${esc(lt.prof || '')}${(lt.notes || []).length ? ' · ' + esc(lt.notes.slice(0, 3).join(' · ')) : ''}</div></div>
       <div class="card"><h2>Yapay zekâ ${a && a.aks ? actTag(a.aks) : ''}</h2>${a ? `<div class="sum ai">${esc(a.ozet)}</div>${a.tek ? `<div class="sum"><b>Teknik:</b> ${esc(a.tek)}</div>` : ''}${a.tem ? `<div class="sum"><b>Temel:</b> ${esc(a.tem)}</div>` : ''}${a.kat ? `<div class="sum"><b>Katalizör:</b> ${esc(a.kat)}</div>` : ''}${a.boga ? `<div class="sum pos"><b>Boğa:</b> ${esc(a.boga)}</div>` : ''}${a.ayi ? `<div class="sum neg"><b>Ayı:</b> ${esc(a.ayi)}</div>` : ''}<div class="hint">${esc(a.prov)} · ${esc(a.date)} · güven ${esc(a.guven || '–')} · puanı değiştirmez, yatırım tavsiyesi değildir</div>` : '<div class="empty">Güncel AI yorumu yok — "AI iste" ile isteyin</div>'}</div>
-      ${d.ext ? `<div class="card"><h2>Dış görüş <span class="mut" style="text-transform:none">kendi hesabınızda açılır</span></h2>
-        <div class="btns"><a class="btn sec" href="https://chatgpt.com/?q=${encodeURIComponent(d.ext)}" target="_blank" rel="noopener">ChatGPT ↗</a><a class="btn sec" href="https://claude.ai/new?q=${encodeURIComponent(d.ext)}" target="_blank" rel="noopener">Claude ↗</a><button class="btn sec" data-act="gem" data-t="${esc(d.t)}">Gemini (kopyala + aç)</button></div>
-        ${d.extNote ? `<div class="sum">📝 ${esc(d.extNote.txt)}<div class="hint">${esc(d.extNote.d)}</div></div>` : ''}<div class="hint">Soruya yalnız hisse verisi ve sistem görüşü girer (maliyet, K/Z, lot girmez). Yanıt sistem kararını değiştirmez.</div></div>` : ''}
+      <div class="card"><h2>💬 Dış görüş <span class="mut" style="text-transform:none">ChatGPT · Claude · Gemini</span></h2>
+        <div class="btns" style="margin-top:4px">${h ? aiBtn('pos', '', d.t, 'Pozisyonumu AI\'ya sor', ' ') : aiBtn('cand', '', d.t, 'Portföyüme uygun mu? AI\'ya sor', ' ')}</div>
+        ${d.extNote ? `<div class="sum">📝 ${esc(d.extNote.txt)}<div class="hint">${esc(d.extNote.d)}</div></div>` : ''}<div class="hint">${h ? 'Soruya adet, ortalama maliyet, stop/hedef, hisse verisi, portföyünüz ve makro bağlam girer.' : 'Soruya hisse verisi, portföyünüzün özeti ve makro bağlam girer.'} Yanıt sistem kararını değiştirmez.</div></div>
       <div class="card"><h2>Teknik · Temel</h2><div class="grid2 mini">
         <div><div class="kv"><span>RSI</span><span class="num">${fg(te.rsi, 0)}</span></div><div class="kv"><span>SMA50 / 200</span><span class="num">${pct(te.s50)} / ${pct(te.s200)}</span></div><div class="kv"><span>RS (1–99)</span><span class="num">${esc(te.rs ?? '–')}</span></div><div class="kv"><span>ATR %</span><span class="num">${fg(te.atr, 1)}</span></div><div class="kv"><span>1 yıl</span><span class="num ${cls(te.pY)}">${pct(te.pY)}</span></div></div>
         <div><div class="kv"><span>F/K · ileri</span><span class="num">${fg(fu.pe, 1)} · ${fg(fu.fpe, 1)}</span></div><div class="kv"><span>PEG</span><span class="num">${fg(fu.peg, 2)}</span></div><div class="kv"><span>ROE</span><span class="num">${pct(fu.roe)}</span></div><div class="kv"><span>Satış çeyrek</span><span class="num">${pct(fu.salesQ)}</span></div><div class="kv"><span>Short float</span><span class="num">${fg(fu.shortF, 1)}%</span></div></div></div>
@@ -533,6 +538,47 @@ async function askAI(ts) { await wcall('ai', {t: ts, rid: rid()}); }
 async function watchAdd(t) { await wcall('watchAdd', {t, rid: rid()}); }
 async function upd(k) { const r = await wcall('update', {cat: k, rid: rid()}, 4500); if (r.ok) setTimeout(route, 4000); }
 async function devDel(id) { if (!confirm('Bu cihaz kaldırılsın mı?')) return; await wcall('devDel', {id, rid: rid()}); route(); }
+/* ---------- V17.4: Dış yapay zekâ görüşü — tek tuş (ChatGPT · Claude · Gemini) ----------
+ * Soru Sheets kodunda, uygulamadaki sayılarla (tek kaynak) kurulur; burada yalnız açılır veya kopyalanır.
+ * Kısa soru ChatGPT/Claude adresine gömülür; uzun soru (adres sınırı) panoya kopyalanır ve sohbet boş açılır. */
+const AIX = {}, AIX_Q_MAX = 6000;
+function aiBtn(k, s, t, label, cl) { return `<button class="btn ${cl === undefined ? 'sec' : cl}" data-act="aix" data-k="${esc(k)}" data-s="${esc(s || '')}" data-t="${esc(t || '')}">💬 ${esc(label || "AI'ya sor")}</button>`; }
+function aiIco(k, s, t) { return `<button class="aixi" data-act="aix" data-k="${esc(k)}" data-s="${esc(s || '')}" data-t="${esc(t || '')}" aria-label="Yapay zekâya sor" title="Yapay zekâya sor">💬</button>`; }
+function aixCopyOld(txt) { try { const a = document.createElement('textarea'); a.value = txt; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;top:-1000px;opacity:0'; document.body.appendChild(a); a.select(); a.setSelectionRange(0, txt.length); const ok = document.execCommand('copy'); a.remove(); return ok; } catch (e) { return false; } }
+function aixCopyText(txt) {
+  try { if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(txt).then(() => true, () => aixCopyOld(txt)); } catch (e) {}
+  return Promise.resolve(aixCopyOld(txt));
+}
+async function aiSheet(k, s, t) {
+  const key = [k, s || '', t || ''].join('|');
+  const sh = sheet('<h3>💬 Yapay zekâ görüşü</h3><div class="aixb"><span class="spin"></span> Soru hazırlanıyor…</div>'), box = sh.querySelector('.aixb');
+  let r = AIX[key];
+  if (!r || Date.now() - r.at > 600000) {
+    try {
+      const j = await call('ext', {k, s, t});
+      if (!j.ok) { box.innerHTML = `<div class="alert al2">${esc(/Bilinmeyen/.test(j.err || '') ? "Bu özellik için Sheets kodunu V17.4'e güncelleyin (Apps Script'e yapıştırın › Dağıt › Yeni sürüm)." : (j.err || 'Soru hazırlanamadı'))}</div>`; return; }
+      if (!j.data) { box.innerHTML = '<div class="empty">Soru hazırlanamadı</div>'; return; }
+      if (j.data.empty) { box.innerHTML = `<div class="empty">${esc(j.data.empty)}</div>`; return; }
+      r = AIX[key] = {title: j.data.title, prompt: j.data.prompt, note: j.data.note || '', at: Date.now()};
+    } catch (e) { box.innerHTML = `<div class="alert al2">${esc((e.code ? e.code + ' — ' : '') + (FIX[e.code] || e.message))}</div>`; return; }
+  }
+  if (!document.body.contains(sh)) return;
+  const q = encodeURIComponent(r.prompt), fit = q.length <= AIX_Q_MAX;
+  const U = {gpt: 'https://chatgpt.com/' + (fit ? '?q=' + q : ''), cla: 'https://claude.ai/new' + (fit ? '?q=' + q : ''), gem: 'https://gemini.google.com/app'};
+  const b = (id, lbl, inUrl) => `<button class="btn" data-act="aixgo" data-key="${esc(key)}" data-u="${esc(U[id])}" data-in="${inUrl ? 1 : 0}">${lbl}</button>`;
+  box.innerHTML = `<div class="sub" style="margin:-4px 0 10px"><b>${esc(r.title)}</b> · ${r.prompt.length.toLocaleString('tr-TR')} karakter</div>
+    <div class="btns">${b('gpt', 'ChatGPT ↗', fit)}${b('cla', 'Claude ↗', fit)}${b('gem', 'Gemini ↗', false)}<button class="btn sec" data-act="aixcopy" data-key="${esc(key)}">Kopyala</button></div>
+    <div class="hint">${fit ? 'ChatGPT ve Claude soruyu hazır açar. Gemini için soru panoya kopyalanır — açılan sohbete yapıştırın.' : 'Soru uzun olduğu için panoya kopyalanır — açılan sohbete yapıştırın (uzun basın › Yapıştır).'} ${esc(r.note)} Yanıt sistem kararını değiştirmez.</div>
+    <details class="aixpre"><summary>Soruyu göster</summary><pre>${esc(r.prompt)}</pre></details>`;
+}
+function aixGo(key, u, inUrl) {
+  const r = AIX[key]; if (!r) return;
+  const p = aixCopyText(r.prompt);   /* dokunuşun içinde başlatılır — iOS pano izni */
+  if (!inUrl) p.then(ok => toast(ok ? 'Soru kopyalandı — açılan sohbete yapıştırın' : 'Kopyalanamadı — "Soruyu göster"den seçip kopyalayın', 5000));
+  if (TG) { try { TG.openLink(u); return; } catch (e) {} }
+  window.open(u, '_blank', 'noopener');
+}
+function aixCopy(key) { const r = AIX[key]; if (r) aixCopyText(r.prompt).then(ok => toast(ok ? 'Soru kopyalandı' : 'Kopyalanamadı — "Soruyu göster"den seçip kopyalayın')); }
 function sheet(html) { const s = document.createElement('div'); s.className = 'sheet'; s.innerHTML = `<div>${html}</div>`; s.onclick = e => { if (e.target === s) s.remove(); }; document.body.appendChild(s); return s; }
 function acctsOpts() { const c = cached('sys'), p = cached('port'); const d = (c && c.data) || {}, pd = (p && p.data) || {}; const a = d.accts || pd.accts || ['Hesap 1', 'Hesap 2'], last = d.lastAcct || pd.lastAcct || a[0]; return a.map(x => `<option ${x === last ? 'selected' : ''}>${esc(x)}</option>`).join(''); }
 function brokersOpts() { const c = cached('sys'); const b = (c && c.data && c.data.brokers) || []; const last = (c && c.data && c.data.lastBroker) || ''; return b.map(x => `<option ${x === last ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option>BELİRTİLMEDİ</option>'; }
@@ -578,9 +624,10 @@ function divSheet() {
 }
 /* CSP: satır içi olay işleyicisi yok — tek tıklama dağıtıcısı */
 document.addEventListener('click', e => {
-  const g = e.target.closest('[data-go]'); if (g) { location.hash = g.dataset.go; return; }
-  const a = e.target.closest('[data-act]'); if (!a) return; const d = a.dataset;
-  ({pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
+  const a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
+  if (g && !(a && g.contains(a))) { location.hash = g.dataset.go; return; }   /* V17.4: satırdaki 💬 düğmesi satırı açmaz */
+  if (!a) return; const d = a.dataset;
+  ({aix: () => aiSheet(d.k, d.s, d.t), aixgo: () => aixGo(d.key, d.u, d.in === '1'), aixcopy: () => aixCopy(d.key), pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
 });
 /* V16.5: Telegram betiği önce yüklenir (yalnız Telegram içinde), sonra uygulama açılır. */
 loadTG().then(t => {
