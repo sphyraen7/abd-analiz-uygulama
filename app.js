@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '17.9.0';
+const APPV = '17.10.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -448,7 +448,8 @@ function vFirsat(arg) {
     else if (seg === 'uzun') body = aiTop('lt', 'Uzun vade listesini AI\'ya sor', (d.lt || []).length) + ((d.lt || []).map(c => oppCard(c, 'lt', 'lt')).join('') || '<div class="card empty">Bugün uzun vade adayı yok</div>');
     else if (seg === 'izleme') body = aiTop('watch', 'İzleme listemi AI\'ya sor', (d.watch || []).length) + ((d.watch || []).map(c => oppCard(c, 'sw', 'watch')).join('') || '<div class="card empty">İzleme listesi boş</div>');
     else if (seg === 'tarama') body = `<div class="card list">${(d.scans || []).map(s => `<div class="row" style="cursor:default"><div class="grow"><div><span class="tk">${esc(s.code)}</span> ${esc(s.name)}</div><div class="sub">${(s.top || []).map(t => `<a href="#/hisse/${esc(t)}">${esc(t)}</a>`).join(' · ') || '—'}</div></div><div class="r num">${s.n}</div>${(s.top || []).length ? aiIco('list', 'scan:' + s.code, '') : ''}</div>`).join('')}</div><div class="hint" style="margin:0 4px">💬 bir taramanın en üst sonuçlarını, taramanın amacına ve portföyünüze göre değerlendiren soruyu hazırlar.</div>`;
-    else body = aiTop('tv', 'Sinyalleri AI\'ya sor (temel + portföy)', (d.tv || []).length) + `<div class="card list">${(d.tv || []).map(e => `<div class="row" data-go="#/hisse/${esc(e.t)}"><div class="grow"><div><span class="tk">${esc(e.t)}</span> <span class="tag t-src">${esc(e.sig)}</span></div><div class="sub">${esc(e.at)} · ${esc(e.tf || '')} · ${esc(e.strat || '')}</div></div><div class="r num">${usd(e.px, 2)}</div>${aiIco('cand', 'tv', e.t)}</div>`).join('') || '<div class="empty">TradingView alarmı yok</div>'}</div>`;
+    else if (seg === 'tv') { vTv(arg.slice(1), '#/firsat/tv', (badge, html) => { page('Fırsatlar', badge, `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` + aiTop('tv', 'Sinyalleri AI\'ya sor (temel + portföy)', (d.tv || []).length) + html);
+      $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; }; }); return; }
     page('Fırsatlar', stBadge(j), `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>${body}`);
     $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; };
   });
@@ -493,7 +494,7 @@ function vMore(arg) {
   const seg = arg[0] || 'intel';
   const top = `<div class="seg" id="mseg2"><button data-s="intel" class="${seg === 'intel' ? 'on' : ''}">İstihbarat</button><button data-s="finans" class="${seg === 'finans' ? 'on' : ''}">Finans</button><button data-s="tv" class="${seg === 'tv' ? 'on' : ''}">📡 TV</button><button data-s="sistem" class="${seg === 'sistem' ? 'on' : ''}">Sistem</button></div>`;
   const bind = () => { $('#mseg2').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/more/' + b.dataset.s; }; };
-  if (seg === 'tv') { vTv(arg[1] || '', top, bind); return; }
+  if (seg === 'tv') { vTv(arg.slice(1), '#/more/tv', (badge, html) => { page('Daha Fazla', badge, top + html); bind(); }); return; }
   if (seg === 'intel') load('intel', null, j => { const d = j.data || {};
     page('Daha Fazla', stBadge(j), top + `<div class="card list"><h2>Yaklaşan bilançolar</h2>${(d.earn || []).map(e => `<div class="row" data-go="#/hisse/${esc(e.t)}"><span class="tk">${esc(e.t)}</span><div class="grow sub">${esc(dmy(e.d))} ${esc(e.ses)} ${e.held ? '· PORTFÖY' : ''}</div><div class="r num">${e.days} gün</div></div>`).join('') || '<div class="empty">21 gün içinde yok</div>'}</div>
       <div class="card list"><h2>Katalizör takvimi</h2>${(d.catalysts || []).slice(0, 20).map(c => `<div class="row" ${c.t ? `data-go="#/hisse/${esc(c.t)}"` : ''}><div class="grow"><div class="mini"><b>${esc(c.t || c.kind)}</b> ${esc(c.kind)} · ${esc(c.g)}</div><div class="sub">${esc(dmy(String(c.d).slice(0, 10)))} · ${esc(c.txt)}</div></div><div class="r"><span class="tag ${c.imp === 3 ? 't-sell' : 't-hold'}">${c.imp === 3 ? 'YÜKSEK' : 'ORTA'}</span></div></div>`).join('') || '<div class="empty">21 gün içinde katalizör yok</div>'}</div>
@@ -527,24 +528,31 @@ function vMore(arg) {
     $('#out').onclick = async () => { try { await call('logout', {rid: rid()}); } catch (e) {} ST.clearTok(); showPin(); };
   });
 }
-/* V17.9: TradingView sinyalleri — güne göre gruplar, gruba AI, TradingView'e gönder, listeden kaldır, karne */
-function vTv(day, top, bind) {
-  if (!day) return load('tvgroups', null, j => { const d = j.data || {};
-    page('Daha Fazla', stBadge(j), top + `<div class="card list"><h2>TradingView sinyalleri · günler</h2>${(d.days || []).map(x => `<div class="row" data-go="#/more/tv/${esc(x.d)}"><div class="grow"><div><b>${esc(x.lbl)}</b> · ${x.n} sinyal <span class="mut mini">(${x.al} alarm${x.sc ? ', ' + x.sc + ' tarama' : ''})</span>${(d.ai || []).indexOf(x.d) >= 0 ? ' 🤖' : ''}</div><div class="sub">${esc((x.t || []).slice(0, 12).join(', '))}</div></div><div class="r mut">›</div></div>`).join('') || '<div class="sub">Listede sinyal yok.</div>'}
-      <div class="btns"><button class="btn sec" data-act="tvold">🗑 7 günden eskileri kaldır</button></div><div class="hint">Kaldırılan sinyaller karnede kalır.</div></div>
-      <div class="card"><h2>Sinyal karnesi</h2>${(d.perf || []).map(x => `<div class="kv mini"><span>${esc(String(x.k).replace(/^— /, ''))} · ${x.n}</span><span class="num"><span class="${cls(x.r10)}">10g ${pct(x.r10)}</span>${isN(x.hit) ? ' · %' + x.hit : ''}${isN(x.x20) ? ` · <span class="${cls(x.x20)}">SPY ${pct(x.x20)}</span>` : ''}</span></div>`).join('') || '<div class="sub">İlk sonuçlar sinyalden 5 işlem günü sonra oluşur.</div>'}<div class="hint">10g = 10 işlem günü sonraki ortalama getiri · % = isabet · SPY = 20 günde SPY'a göre fark</div></div>`); bind(); });
-  load('tvday', {t: day, d: day}, j => { const d = j.data || {};
-    page('Daha Fazla', stBadge(j), top + `<div class="card"><h2>${esc(d.lbl || day)} · ${(d.rows || []).length} sinyal</h2>
-      <div class="btns"><button class="btn" data-act="tvai" data-d="${esc(day)}">🤖 Gruba AI yorumu</button><button class="btn sec" data-act="tvsend" data-d="${esc(day)}">📤 TradingView'e gönder</button></div>
-      <div class="btns"><button class="btn sec" data-go="#/more/tv">⬅ Günler</button><button class="btn red" data-act="tvhide" data-d="${esc(day)}">🗑 Listeden kaldır</button></div></div>
+/* V17.9 / V17.10: TradingView sinyalleri — güne veya kritere (reçete) göre gruplar, gruba AI, TradingView'e gönder, listeden kaldır, karne.
+ * Fırsatlar › TradingView (#/firsat/tv…) ve Daha Fazla › 📡 TV (#/more/tv…) aynı görünümü kullanır. a = [görünüm|anahtar] */
+function tvKeyLbl(k) { return String(k).indexOf('K:') === 0 ? String(k).slice(2) : k; }
+function vTv(a, base, render) {
+  const v = a[0] ? decodeURIComponent(a[0]) : '';
+  if (!v || v === 'k') return load('tvgroups', null, j => { const d = j.data || {}, byK = v === 'k';
+    const sw = `<div class="seg"><button data-go="${base}" class="${byK ? '' : 'on'}">📅 Güne göre</button><button data-go="${base}/k" class="${byK ? 'on' : ''}">🧩 Kritere göre</button></div>`;
+    const G = byK ? (d.recs || []) : (d.days || []);
+    const rows = G.map(x => `<div class="row" data-go="${base}/${encodeURIComponent(x.d)}"><div class="grow"><div><b>${esc(x.lbl)}</b> · ${x.n} sinyal ${byK ? (x.strong ? `<span class="mut mini">(${x.strong} ⭐)</span>` : '') : `<span class="mut mini">(${x.al} alarm${x.sc ? ', ' + x.sc + ' tarama' : ''})</span>`}${(d.ai || []).indexOf(x.d) >= 0 ? ' 🤖' : ''}</div><div class="sub">${esc((x.t || []).slice(0, 12).join(', '))}</div></div><div class="r mut">›</div></div>`).join('');
+    render(stBadge(j), sw + `<div class="card list"><h2>TradingView sinyalleri · ${byK ? 'kriterler (son 3 hafta)' : 'günler'}</h2>${rows || '<div class="sub">Listede sinyal yok.</div>'}
+      <div class="btns"><button class="btn sec" data-act="tvold" data-base="${base}">🗑 7 günden eskileri kaldır</button></div><div class="hint">Bir gruba dokunun: liste, 🤖 AI, 📤 TradingView, 🗑 kaldır. Kaldırılan sinyaller karnede kalır.</div></div>
+      <div class="card"><h2>Sinyal karnesi</h2>${(d.perf || []).map(x => `<div class="kv mini"><span>${esc(String(x.k).replace(/^— /, ''))} · ${x.n}</span><span class="num"><span class="${cls(x.r10)}">10g ${pct(x.r10)}</span>${isN(x.hit) ? ' · %' + x.hit : ''}${isN(x.x20) ? ` · <span class="${cls(x.x20)}">SPY ${pct(x.x20)}</span>` : ''}</span></div>`).join('') || '<div class="sub">İlk sonuçlar sinyalden 5 işlem günü sonra oluşur.</div>'}<div class="hint">10g = 10 işlem günü sonraki ortalama getiri · % = isabet · SPY = 20 günde SPY'a göre fark</div></div>`); });
+  const key = v, isK = key.indexOf('K:') === 0, back = isK ? base + '/k' : base;
+  load('tvday', {t: key, d: key}, j => { const d = j.data || {};
+    render(stBadge(j), `<div class="card"><h2>${esc(d.lbl || tvKeyLbl(key))} · ${(d.rows || []).length} sinyal</h2>${isK ? '<div class="hint" style="margin-top:0">Son 3 haftada bu kritere uyan sinyaller</div>' : ''}
+      <div class="btns"><button class="btn" data-act="tvai" data-d="${esc(key)}">🤖 Gruba AI yorumu</button><button class="btn sec" data-act="tvsend" data-d="${esc(key)}">📤 TradingView'e gönder</button></div>
+      <div class="btns"><button class="btn sec" data-go="${back}">⬅ ${isK ? 'Kriterler' : 'Günler'}</button><button class="btn red" data-act="tvhide" data-d="${esc(key)}" data-base="${back}">🗑 Listeden kaldır</button></div></div>
       ${d.ai ? `<div class="card"><h2>🤖 AI grup yorumu <span class="mut mini">${esc(d.ai.at)}</span></h2><div class="mini" style="white-space:pre-wrap">${esc(d.ai.txt)}</div><div class="hint">Karar desteğidir, yatırım tavsiyesi değildir.</div></div>` : ''}
-      <div class="card list">${(d.rows || []).map(x => `<div class="row" data-go="#/hisse/${esc(x.t)}"><span class="tk">${esc(x.t)}</span><div class="grow"><div class="mini">${esc(x.rec)}${x.strong ? ' ⭐' : ''}${x.src === 'TV TARAMA' ? ' <span class="mut">· tarama</span>' : ''}</div><div class="sub">${esc(x.at)}${isN(x.px) ? ' · ' + usd(x.px, 2) : ''}</div></div><div class="r num mini">${isN(x.g5) ? `<span class="${cls(x.g5)}">5g ${pct(x.g5)}</span>` : ''}${isN(x.g10) ? `<br><span class="${cls(x.g10)}">10g ${pct(x.g10)}</span>` : ''}</div></div>`).join('') || '<div class="sub">Bu günde sinyal yok.</div>'}</div>`); bind(); });
+      <div class="card list">${(d.rows || []).map(x => `<div class="row" data-go="#/hisse/${esc(x.t)}"><span class="tk">${esc(x.t)}</span><div class="grow"><div class="mini">${esc(x.rec)}${x.strong ? ' ⭐' : ''}${x.src === 'TV TARAMA' ? ' <span class="mut">· tarama</span>' : ''}</div><div class="sub">${esc(x.at)}${isN(x.px) ? ' · ' + usd(x.px, 2) : ''}</div></div><div class="r num mini">${isN(x.g5) ? `<span class="${cls(x.g5)}">5g ${pct(x.g5)}</span>` : ''}${isN(x.g10) ? `<br><span class="${cls(x.g10)}">10g ${pct(x.g10)}</span>` : ''}</div></div>`).join('') || '<div class="sub">Bu grupta sinyal yok.</div>'}</div>`); });
 }
-async function tvAct(op, d) {
-  if (op === 'tvhide' && !confirm('Bu günün sinyalleri listeden kaldırılsın mı? Karne korunur.')) return;
+async function tvAct(op, d, base) {
+  if (op === 'tvhide' && !confirm('"' + tvKeyLbl(d) + '" grubu listeden kaldırılsın mı? Karne korunur.')) return;
   if (op === 'tvold' && !confirm('7 günden eski tüm sinyaller listeden kaldırılsın mı? Karne korunur.')) return;
   const r = await wcall(op, op === 'tvold' ? {days: 7, rid: rid()} : {d, rid: rid()}, 5000);
-  if (r && r.ok && (op === 'tvhide' || op === 'tvold')) { load.force = true; location.hash = '#/more/tv'; setTimeout(route, 50); }
+  if (r && r.ok && (op === 'tvhide' || op === 'tvold')) { load.force = true; location.hash = base || '#/firsat/tv'; setTimeout(route, 50); }
 }
 /* ---------- Yazma işlemleri ---------- */
 /* V16.5: yazma işlemleri tek sarmalayıcıdan geçer — hata kodu kullanıcıya açıklamasıyla gösterilir. */
@@ -647,7 +655,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
   if (g && !(a && g.contains(a))) { location.hash = g.dataset.go; return; }   /* V17.4: satırdaki 💬 düğmesi satırı açmaz */
   if (!a) return; const d = a.dataset;
-  ({tvai: () => tvAct('tvai', d.d), tvsend: () => tvAct('tvsend', d.d), tvhide: () => tvAct('tvhide', d.d), tvold: () => tvAct('tvold'), aix: () => aiSheet(d.k, d.s, d.t), aixgo: () => aixGo(d.key, d.u, d.in === '1'), aixcopy: () => aixCopy(d.key), pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
+  ({tvai: () => tvAct('tvai', d.d), tvsend: () => tvAct('tvsend', d.d), tvhide: () => tvAct('tvhide', d.d, d.base), tvold: () => tvAct('tvold', '', d.base), aix: () => aiSheet(d.k, d.s, d.t), aixgo: () => aixGo(d.key, d.u, d.in === '1'), aixcopy: () => aixCopy(d.key), pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
 });
 /* V16.5: Telegram betiği önce yüklenir (yalnız Telegram içinde), sonra uygulama açılır. */
 loadTG().then(t => {
