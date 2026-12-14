@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '17.10.0';
+const APPV = '17.10.1';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -492,9 +492,9 @@ function bindSearch() { const go = () => { const v = ($('#q').value || '').trim(
 /* ---------- DAHA FAZLA: İstihbarat · Finans · Sistem ---------- */
 function vMore(arg) {
   const seg = arg[0] || 'intel';
-  const top = `<div class="seg" id="mseg2"><button data-s="intel" class="${seg === 'intel' ? 'on' : ''}">İstihbarat</button><button data-s="finans" class="${seg === 'finans' ? 'on' : ''}">Finans</button><button data-s="tv" class="${seg === 'tv' ? 'on' : ''}">📡 TV</button><button data-s="sistem" class="${seg === 'sistem' ? 'on' : ''}">Sistem</button></div>`;
+  const top = `<div class="seg" id="mseg2"><button data-s="intel" class="${seg === 'intel' ? 'on' : ''}">İstihbarat</button><button data-s="finans" class="${seg === 'finans' ? 'on' : ''}">Finans</button><button data-s="sistem" class="${seg === 'sistem' ? 'on' : ''}">Sistem</button></div>`;
   const bind = () => { $('#mseg2').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/more/' + b.dataset.s; }; };
-  if (seg === 'tv') { vTv(arg.slice(1), '#/more/tv', (badge, html) => { page('Daha Fazla', badge, top + html); bind(); }); return; }
+  if (seg === 'tv') { location.hash = '#/firsat/tv' + (arg[1] ? '/' + arg[1] : ''); return; }   /* V17.10.1: TV yalnız Fırsatlar › TradingView'de */
   if (seg === 'intel') load('intel', null, j => { const d = j.data || {};
     page('Daha Fazla', stBadge(j), top + `<div class="card list"><h2>Yaklaşan bilançolar</h2>${(d.earn || []).map(e => `<div class="row" data-go="#/hisse/${esc(e.t)}"><span class="tk">${esc(e.t)}</span><div class="grow sub">${esc(dmy(e.d))} ${esc(e.ses)} ${e.held ? '· PORTFÖY' : ''}</div><div class="r num">${e.days} gün</div></div>`).join('') || '<div class="empty">21 gün içinde yok</div>'}</div>
       <div class="card list"><h2>Katalizör takvimi</h2>${(d.catalysts || []).slice(0, 20).map(c => `<div class="row" ${c.t ? `data-go="#/hisse/${esc(c.t)}"` : ''}><div class="grow"><div class="mini"><b>${esc(c.t || c.kind)}</b> ${esc(c.kind)} · ${esc(c.g)}</div><div class="sub">${esc(dmy(String(c.d).slice(0, 10)))} · ${esc(c.txt)}</div></div><div class="r"><span class="tag ${c.imp === 3 ? 't-sell' : 't-hold'}">${c.imp === 3 ? 'YÜKSEK' : 'ORTA'}</span></div></div>`).join('') || '<div class="empty">21 gün içinde katalizör yok</div>'}</div>
