@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '17.10.2';
+const APPV = '17.10.3';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -441,15 +441,15 @@ function oppCard(c, kind, seg) {
 function vFirsat(arg) {
   load('opps', null, (j) => {
     const d = j.data || {}, seg = arg[0] || 'swing';
-    const S = [['swing', 'Swing'], ['uzun', 'Uzun vade'], ['izleme', 'İzleme'], ['tarama', 'Taramalar'], ['tv', 'TradingView']];
+    const S = [['swing', 'Swing'], ['uzun', 'Uzun vade'], ['izleme', 'İzleme'], ['tarama', 'Taramalar'], ['tv', 'TV Alarm'], ['tvs', 'TV Tarama']];
     let body = '';
     const aiTop = (s, lbl, n) => n ? `<div class="card"><div class="btns" style="margin-top:0">${aiBtn('list', s, '', lbl, ' ')}</div><div class="hint">Listeyi portföyünüze göre değerlendiren hazır soru (ChatGPT · Claude · Gemini). Tek hisse için kartlardaki 💬.</div></div>` : '';
     if (seg === 'swing') body = aiTop('sw', 'Swing listesini AI\'ya sor', (d.sw || []).length) + ((d.sw || []).map(c => oppCard(c, 'sw', 'sw')).join('') || '<div class="card empty">Bugün swing adayı yok</div>');
     else if (seg === 'uzun') body = aiTop('lt', 'Uzun vade listesini AI\'ya sor', (d.lt || []).length) + ((d.lt || []).map(c => oppCard(c, 'lt', 'lt')).join('') || '<div class="card empty">Bugün uzun vade adayı yok</div>');
     else if (seg === 'izleme') body = aiTop('watch', 'İzleme listemi AI\'ya sor', (d.watch || []).length) + ((d.watch || []).map(c => oppCard(c, 'sw', 'watch')).join('') || '<div class="card empty">İzleme listesi boş</div>');
     else if (seg === 'tarama') body = `<div class="card list">${(d.scans || []).map(s => `<div class="row" style="cursor:default"><div class="grow"><div><span class="tk">${esc(s.code)}</span> ${esc(s.name)}</div><div class="sub">${(s.top || []).map(t => `<a href="#/hisse/${esc(t)}">${esc(t)}</a>`).join(' · ') || '—'}</div></div><div class="r num">${s.n}</div>${(s.top || []).length ? aiIco('list', 'scan:' + s.code, '') : ''}</div>`).join('')}</div><div class="hint" style="margin:0 4px">💬 bir taramanın en üst sonuçlarını, taramanın amacına ve portföyünüze göre değerlendiren soruyu hazırlar.</div>`;
-    else if (seg === 'tv') { vTv(arg.slice(1), '#/firsat/tv', (badge, html) => { page('Fırsatlar', badge, `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` + aiTop('tv', 'Sinyalleri AI\'ya sor (temel + portföy)', (d.tv || []).length) + html);
-      $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; }; }); return; }
+    else if (seg === 'tv' || seg === 'tvs') { const md = seg === 'tvs' ? 'sc' : 'al'; vTv(arg.slice(1), '#/firsat/' + seg, (badge, html) => { page('Fırsatlar', badge, `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` + (md === 'al' ? aiTop('tv', 'Sinyalleri AI\'ya sor (temel + portföy)', (d.tv || []).length) : `<div class="hint" style="margin:0 4px 8px">🌙 TradingView gece tarayıcısı sonuçları (00:15–01:00). Alarmlar "TV Alarm" sekmesinde.</div>`) + html);
+      $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; }; }, md); return; }
     page('Fırsatlar', stBadge(j), `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>${body}`);
     $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; };
   });
@@ -530,12 +530,12 @@ function vMore(arg) {
 }
 /* V17.9 / V17.10: TradingView sinyalleri — güne veya kritere (reçete) göre gruplar, gruba AI, TradingView'e gönder, listeden kaldır, karne.
  * Fırsatlar › TradingView (#/firsat/tv…) ve Daha Fazla › 📡 TV (#/more/tv…) aynı görünümü kullanır. a = [görünüm|anahtar] */
-function tvKeyLbl(k) { return String(k).indexOf('K:') === 0 ? String(k).slice(2) : String(k).indexOf('F:') === 0 ? 'Süzgeç' : k; }
+function tvKeyLbl(k) { k = String(k).replace(/^S\|/, ''); return String(k).indexOf('K:') === 0 ? String(k).slice(2) : String(k).indexOf('F:') === 0 ? 'Süzgeç' : k; }
 /* V17.10.2: süzgeç — tarih, saat aralığı, kriter (çoklu), metin; sonuçta toplu AI/TradingView/kaldır + her hissede AI */
-function tvFget() { try { const f = JSON.parse(LS.get('tvf') || '{}'); return {d: f.d || 'today', h: +f.h || 0, r: Array.isArray(f.r) ? f.r : [], q: f.q || ''}; } catch (e) { return {d: 'today', h: 0, r: [], q: ''}; } }
-function tvFapply() {
+function tvFget(md) { try { const f = JSON.parse(LS.get('tvf' + (md === 'sc' ? 's' : '')) || '{}'); return {d: f.d || 'today', h: +f.h || 0, r: Array.isArray(f.r) ? f.r : [], q: f.q || ''}; } catch (e) { return {d: 'today', h: 0, r: [], q: ''}; } }
+function tvFapply(md) {
   const f = {d: ($('#tvfd') || {}).value || 'today', h: +(($('#tvfh') || {}).value || 0), r: [...document.querySelectorAll('.tvchip.on')].map(b => b.dataset.r), q: (($('#tvfq') || {}).value || '').trim()};
-  LS.set('tvf', JSON.stringify(f)); load.force = true; route();
+  LS.set('tvf' + (md === 'sc' ? 's' : ''), JSON.stringify(f)); load.force = true; route();
 }
 function tvGroupHtml(key, d, back, backLbl) {
   return `<div class="card"><h2>${esc(d.lbl || tvKeyLbl(key))} · ${(d.rows || []).length} sinyal</h2>${d.kind === 'k' ? '<div class="hint" style="margin-top:0">Son 3 haftada bu kritere uyan sinyaller</div>' : ''}
@@ -545,31 +545,32 @@ function tvGroupHtml(key, d, back, backLbl) {
       <div class="card list">${(d.rows || []).map(x => `<div class="row" data-go="#/hisse/${esc(x.t)}"><span class="tk">${esc(x.t)}</span><div class="grow"><div class="mini">${esc(String(x.rec).replace(/^HisseXray · /, ''))}${x.strong ? ' ⭐' : ''}${x.src === 'TV TARAMA' ? ' <span class="mut">· tarama</span>' : ''}</div><div class="sub">${esc(x.at)}${isN(x.px) ? ' · ' + usd(x.px, 2) : ''}${isN(x.g5) ? ` · <span class="${cls(x.g5)}">5g ${pct(x.g5)}</span>` : ''}${isN(x.g10) ? ` · <span class="${cls(x.g10)}">10g ${pct(x.g10)}</span>` : ''}</div></div><button class="btn sec" style="padding:6px 10px;margin:0 4px" data-act="ai" data-t="${esc(x.t)}" title="Bu hisse için AI yorumu (sonuç Telegram'a ve hisse kartına)">🤖</button>${aiIco('cand', 'tv', x.t)}</div>`).join('') || '<div class="sub">Bu süzgeçte sinyal yok.</div>'}</div>
       <div class="hint" style="margin:0 4px">🤖 = sistem AI yorumu (Telegram'a ve hisse kartına gelir) · 💬 = hazır soruyu ChatGPT/Claude/Gemini'ye götürür</div>`;
 }
-function vTv(a, base, render) {
+function vTv(a, base, render, md) {
+  md = md === 'sc' ? 'sc' : 'al'; const pre = md === 'sc' ? 'S|' : '', gq = {t: 'g' + md, m: md}, wTxt = md === 'sc' ? 'tarama sonucu' : 'sinyal';
   const v = a[0] ? decodeURIComponent(a[0]) : '';
   const sw = m => `<div class="seg"><button data-go="${base}" class="${m === 'd' ? 'on' : ''}">📅 Güne göre</button><button data-go="${base}/k" class="${m === 'k' ? 'on' : ''}">🧩 Kritere göre</button><button data-go="${base}/f" class="${m === 'f' ? 'on' : ''}">🔎 Süzgeç</button></div>`;
-  if (v === 'f') return load('tvgroups', null, j => { const d = j.data || {}, F = tvFget(), key = 'F:' + JSON.stringify(F), sel = (id, o) => `<select id="${id}">${o.map(x => `<option value="${x[0]}"${String(F[id === 'tvfd' ? 'd' : 'h']) === String(x[0]) ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>`;
+  if (v === 'f') return load('tvgroups', gq, j => { const d = j.data || {}, F = tvFget(md), key = pre + 'F:' + JSON.stringify(F), sel = (id, o) => `<select id="${id}">${o.map(x => `<option value="${x[0]}"${String(F[id === 'tvfd' ? 'd' : 'h']) === String(x[0]) ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>`;
     render(stBadge(j), sw('f') + `<div class="card"><h2>Süzgeç</h2>
       <div class="kv"><span>Tarih</span>${sel('tvfd', [['today', 'Bugün'], ['yday', 'Dün'], ['7d', 'Son 7 gün'], ['21d', 'Son 3 hafta']])}</div>
       <div class="kv"><span>Zaman aralığı</span>${sel('tvfh', [[0, 'Tümü'], [1, 'Son 1 saat'], [2, 'Son 2 saat'], [4, 'Son 4 saat'], [8, 'Son 8 saat'], [24, 'Son 24 saat']])}</div>
       <div class="mini mut" style="margin:8px 0 4px">Kriter / formasyon (birden çok seçilebilir; hiçbiri = tümü)</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">${(d.recs || []).map(x => `<button class="tag tvchip${F.r.indexOf(x.lbl) >= 0 ? ' on' : ''}" data-act="tvchip" data-r="${esc(x.lbl)}" style="cursor:pointer;border:1px solid var(--line,#333);${F.r.indexOf(x.lbl) >= 0 ? 'background:var(--acc,#4a8cff);color:#fff' : ''}">${esc(String(x.lbl).replace(/^HisseXray · /, ''))} · ${x.n}</button>`).join('') || '<span class="sub">Kriter yok</span>'}</div>
-      <div class="search" style="margin-top:8px"><input id="tvfq" placeholder="Metin ara (ör. lider, wave, VCP)" value="${esc(F.q)}"><button class="btn" data-act="tvfapply">Uygula</button></div></div>
+      <div class="search" style="margin-top:8px"><input id="tvfq" placeholder="Metin ara (ör. lider, wave, VCP)" value="${esc(F.q)}"><button class="btn" data-act="tvfapply" data-m="${md}">Uygula</button></div></div>
       <div id="tvres"><div class="card empty">Yükleniyor…</div></div>`);
     read('tvday', {t: key, d: key}).then(r => { const el = $('#tvres'); if (el) el.innerHTML = r && r.ok ? tvGroupHtml(key, r.data || {}, '', '') : '<div class="card empty">Süzgeç sonucu alınamadı</div>'; }).catch(() => {}); });
-  if (!v || v === 'k') return load('tvgroups', null, j => { const d = j.data || {}, byK = v === 'k';
+  if (!v || v === 'k') return load('tvgroups', gq, j => { const d = j.data || {}, byK = v === 'k';
     const G = byK ? (d.recs || []) : (d.days || []);
-    const rows = G.map(x => `<div class="row" data-go="${base}/${encodeURIComponent(x.d)}"><div class="grow"><div><b>${esc(String(x.lbl).replace(/^HisseXray · /, ''))}</b> · ${x.n} sinyal ${byK ? (x.strong ? `<span class="mut mini">(${x.strong} ⭐)</span>` : '') : `<span class="mut mini">(${x.al} alarm${x.sc ? ', ' + x.sc + ' tarama' : ''})</span>`}${(d.ai || []).indexOf(x.d) >= 0 ? ' 🤖' : ''}</div><div class="sub">${esc((x.t || []).slice(0, 12).join(', '))}</div></div><div class="r mut">›</div></div>`).join('');
-    render(stBadge(j), sw(byK ? 'k' : 'd') + `<div class="card list"><h2>TradingView sinyalleri · ${byK ? 'kriterler (son 3 hafta)' : 'günler'}</h2>${rows || '<div class="sub">Listede sinyal yok.</div>'}
-      <div class="btns"><button class="btn sec" data-act="tvold" data-base="${base}">🗑 7 günden eskileri kaldır</button></div><div class="hint">Bir gruba dokunun: liste, 🤖 AI, 📤 TradingView, 🗑 kaldır. Kaldırılan sinyaller karnede kalır.</div></div>
+    const rows = G.map(x => `<div class="row" data-go="${base}/${encodeURIComponent(x.d)}"><div class="grow"><div><b>${esc(String(x.lbl).replace(/^HisseXray · /, ''))}</b> · ${x.n} ${wTxt} ${byK ? (x.strong ? `<span class="mut mini">(${x.strong} ⭐)</span>` : '') : md === 'sc' ? '' : `<span class="mut mini">(${x.al} alarm)</span>`}${(d.ai || []).indexOf(x.d) >= 0 ? ' 🤖' : ''}</div><div class="sub">${esc((x.t || []).slice(0, 12).join(', '))}</div></div><div class="r mut">›</div></div>`).join('');
+    render(stBadge(j), sw(byK ? 'k' : 'd') + `<div class="card list"><h2>${md === 'sc' ? 'TradingView taramaları' : 'TradingView alarmları'} · ${byK ? (md === 'sc' ? 'taramalar' : 'kriterler') + ' (son 3 hafta)' : 'günler'}</h2>${rows || '<div class="sub">Listede sinyal yok.</div>'}
+      <div class="btns"><button class="btn sec" data-act="tvold" data-base="${base}" data-m="${md}">🗑 7 günden eskileri kaldır</button></div><div class="hint">Bir gruba dokunun: liste, 🤖 AI, 📤 TradingView, 🗑 kaldır. Kaldırılan sinyaller karnede kalır.</div></div>
       <div class="card"><h2>Sinyal karnesi</h2>${(d.perf || []).map(x => `<div class="kv mini"><span>${esc(String(x.k).replace(/^— /, ''))} · ${x.n}</span><span class="num"><span class="${cls(x.r10)}">10g ${pct(x.r10)}</span>${isN(x.hit) ? ' · %' + x.hit : ''}${isN(x.x20) ? ` · <span class="${cls(x.x20)}">SPY ${pct(x.x20)}</span>` : ''}</span></div>`).join('') || '<div class="sub">İlk sonuçlar sinyalden 5 işlem günü sonra oluşur.</div>'}<div class="hint">10g = 10 işlem günü sonraki ortalama getiri · % = isabet · SPY = 20 günde SPY'a göre fark</div></div>`); });
-  const key = v, isK = key.indexOf('K:') === 0;
+  const key = v, isK = key.replace(/^S\|/, '').indexOf('K:') === 0;
   load('tvday', {t: key, d: key}, j => render(stBadge(j), tvGroupHtml(key, j.data || {}, isK ? base + '/k' : base, isK ? 'Kriterler' : 'Günler')));
 }
-async function tvAct(op, d, base) {
+async function tvAct(op, d, base, m) {
   if (op === 'tvhide' && !confirm('"' + tvKeyLbl(d) + '" grubu listeden kaldırılsın mı? Karne korunur.')) return;
   if (op === 'tvold' && !confirm('7 günden eski tüm sinyaller listeden kaldırılsın mı? Karne korunur.')) return;
-  const r = await wcall(op, op === 'tvold' ? {days: 7, rid: rid()} : {d, rid: rid()}, 5000);
+  const r = await wcall(op, op === 'tvold' ? {days: 7, m: m || 'al', rid: rid()} : {d, rid: rid()}, 5000);
   if (r && r.ok && (op === 'tvhide' || op === 'tvold')) { load.force = true; location.hash = base || '#/firsat/tv'; setTimeout(route, 50); }
 }
 /* ---------- Yazma işlemleri ---------- */
@@ -673,7 +674,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
   if (g && !(a && g.contains(a))) { location.hash = g.dataset.go; return; }   /* V17.4: satırdaki 💬 düğmesi satırı açmaz */
   if (!a) return; const d = a.dataset;
-  ({tvai: () => tvAct('tvai', d.d), tvsend: () => tvAct('tvsend', d.d), tvhide: () => tvAct('tvhide', d.d, d.base), tvold: () => tvAct('tvold', '', d.base), tvchip: () => { a.classList.toggle('on'); a.style.background = a.classList.contains('on') ? 'var(--acc,#4a8cff)' : ''; a.style.color = a.classList.contains('on') ? '#fff' : ''; }, tvfapply: () => tvFapply(), aix: () => aiSheet(d.k, d.s, d.t), aixgo: () => aixGo(d.key, d.u, d.in === '1'), aixcopy: () => aixCopy(d.key), pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
+  ({tvai: () => tvAct('tvai', d.d), tvsend: () => tvAct('tvsend', d.d), tvhide: () => tvAct('tvhide', d.d, d.base), tvold: () => tvAct('tvold', '', d.base, d.m), tvchip: () => { a.classList.toggle('on'); a.style.background = a.classList.contains('on') ? 'var(--acc,#4a8cff)' : ''; a.style.color = a.classList.contains('on') ? '#fff' : ''; }, tvfapply: () => tvFapply(d.m), aix: () => aiSheet(d.k, d.s, d.t), aixgo: () => aixGo(d.key, d.u, d.in === '1'), aixcopy: () => aixCopy(d.key), pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
 });
 /* V16.5: Telegram betiği önce yüklenir (yalnız Telegram içinde), sonra uygulama açılır. */
 loadTG().then(t => {
