@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '18.0.2';
+const APPV = '18.1.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -89,8 +89,8 @@ async function call(op, body, opt) {
   const payload = Object.assign({app: 'ABD', op, tok: ST.tok}, body || {});
   let j;
   /* V18 (Adım 4): okumalar önce Cloudflare'den (milisaniyeler); ulaşılamazsa veya Sheets'e erişemezse doğrudan Apps Script */
-  if (ST.cf && CF_READ[op] && !opt.noCf) {
-    try { const c = await callOnce(payload, ST.cf, 9000); if (c && (c.ok || (c.code && c.code !== 'AG'))) { ST.lastOk = Date.now(); if (!c.ok && c.code === 'OTURUM' && !opt.noLock) { ST.clearTok(); showPin(); } return c; } }
+  if (ST.cf && CF_READ[op] && !opt.noCf && Date.now() > (+LS.get('cfHold') || 0)) {
+    try { const c = await callOnce(payload, String(ST.cf).replace(/\/+$/, '') + '/api', 9000); if (c && (c.ok || (c.code && c.code !== 'AG'))) { ST.lastOk = Date.now(); if (!c.ok && c.code === 'OTURUM' && !opt.noLock) { ST.clearTok(); showPin(); } return c; } }
     catch (e) { if (e.code === 'ER-3' || e.code === 'ER-2') ST.cf = ''; }
   }
   try { j = await callOnce(payload); }
@@ -101,10 +101,12 @@ async function call(op, body, opt) {
     j = await callOnce(payload);
   }
   ST.lastOk = Date.now();
+  if (j.ok && !CF_READ[op] && !NO_HOLD[op]) LS.set('cfHold', String(Date.now() + 10 * 60000));   /* V18.1: değişiklikten sonra 10 dk okumalar doğrudan Sheets'ten (Cloudflare kopyası henüz eski) */
   if (!j.ok && j.code === 'OTURUM' && !opt.noLock) { ST.clearTok(); showPin(); }
   return j;
 }
-const CF_READ = {dash: 1, port: 1, opps: 1, intel: 1, fin: 1, kur: 1, all: 1, stock: 1};
+const CF_READ = {dash: 1, port: 1, opps: 1, intel: 1, fin: 1, kur: 1, all: 1};   /* V18.1: Hisse Detay her zaman Sheets'ten (AI yorumu anında görünsün) */
+const NO_HOLD = {me: 1, pair: 1, login: 1, logout: 1, gate: 1, ext: 1, sys: 1, stock: 1, tvday: 1, tvgroups: 1};
 function cfLearn() { if (ST.cf && Date.now() - (+LS.get('cfChk') || 0) < 6 * 3600000) return; call('me', null, {noCf: true}).then(j => { if (j && j.ok && j.data) { ST.cf = j.data.cf || ''; LS.set('cfChk', String(Date.now())); } }).catch(() => {}); }
 async function read(op, body) {
   const key = 'c_' + op + (body && body.t ? '_' + body.t : '');
@@ -527,7 +529,7 @@ function topRows(L) {
   const R = topSorted(L), shown = R.slice(0, TOPN);
   return shown.map((x, i) => `<div class="row" data-go="#/hisse/${esc(x.t)}"><span class="mut mini" style="width:22px">${i + 1}</span><div class="grow"><div><span class="tk">${esc(x.t)}</span> ${x.held ? '<span class="tag t-src">portföy</span> ' : ''}${decTag(x.swDec)}</div>
     <div class="sub">${esc(x.co)}${x.sec ? ' · ' + esc(x.sec) : ''}</div><div class="mini" style="margin-top:3px">${recTag(x.rec, x.up)}</div></div>
-    <div class="r"><div class="num"><b>${esc(x.sw ?? '–')}</b> <span class="mut">/ ${esc(x.lt ?? '–')}</span></div><div class="num mini ${cls(x.chg)}">${usd(x.px, 2)} ${pct(x.chg, 1)}</div></div>${fvUrl(x.t) ? `<a class="aixi" href="${fvUrl(x.t)}" target="_blank" rel="noopener noreferrer" aria-label="Finviz">📊</a>` : ''}</div>`).join('')
+    <div class="r"><div class="num"><b>${esc(x.sw ?? '–')}</b> <span class="mut">/ ${esc(x.lt ?? '–')}</span></div><div class="num mini ${cls(x.chg)}">${usd(x.px, 2)} ${pct(x.chg, 1)}</div></div>${aiIco('cand', (x.sw ?? 0) >= (x.lt ?? 0) ? 'sw' : 'lt', x.t)}<button class="aixi" data-act="watch" data-t="${esc(x.t)}" aria-label="İzlemeye ekle" title="İzlemeye ekle">＋</button>${fvUrl(x.t) ? `<a class="aixi" href="${fvUrl(x.t)}" target="_blank" rel="noopener noreferrer" aria-label="Finviz">📊</a>` : ''}</div>`).join('')
     + (R.length > TOPN ? `<div class="btns"><button class="btn sec full" data-act="topmore">Daha fazla göster (${R.length - TOPN})</button></div>` : '') + (R.length ? '' : '<div class="empty">Eşleşen hisse yok</div>');
 }
 function topView(L) {
