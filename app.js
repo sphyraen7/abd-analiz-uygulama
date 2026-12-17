@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '18.0.1';
+const APPV = '18.0.2';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -178,6 +178,7 @@ async function runDiag() {
   const c = cached('pano');
   out.push(diagRow('Veri güncelliği', c && c._at ? 'ok' : 'warn', c && c._at ? 'Son veri ' + ago(c._at) : 'Henüz veri alınmadı'));
   out.push(diagRow('Son başarılı bağlantı', ST.lastOk ? 'ok' : 'warn', ST.lastOk ? ago(ST.lastOk) : 'Hiç'));
+  out.push(diagRow('Cloudflare okuma', ST.cf ? 'ok' : 'warn', ST.cf ? '…' + ST.cf.slice(-20) : 'Henüz öğrenilmedi (Apps Script üzerinden okunuyor)'));
   return out;
 }
 function showDiag(back) {
