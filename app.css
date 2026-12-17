@@ -67,3 +67,23 @@ label.f{display:block;font-size:11px;color:var(--mut);margin:8px 0 3px;font-weig
 .aixi:active{transform:scale(.94)}
 .aixpre summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:12px}
 .aixpre pre{white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,monospace;max-height:42vh;overflow:auto;background:var(--card2);border:1px solid var(--line);padding:10px;border-radius:10px;margin:8px 0 0}
+
+/* V18: iPhone yatay kayma / taşma düzeltmeleri — sayfa hiçbir zaman ekrandan geniş olamaz */
+html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
+#app,main,.card,.trow,.kpi{min-width:0;max-width:100%}
+main{overflow-x:clip}
+header.top{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+header.top h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header.top .meta{flex:0 1 auto;min-width:0}
+.card svg{max-width:100%}
+.kv{gap:10px;align-items:baseline}.kv span:first-child{min-width:0;overflow-wrap:anywhere}.kv span:last-child{text-align:right;white-space:nowrap;flex:0 0 auto}
+.row .r{flex:0 0 auto;max-width:48%}
+.sub,.sum,.hint,.alert{overflow-wrap:anywhere}
+/* Sekme çubuğu: sığmayan sekmeler kesilmez, yatay kaydırılır */
+.seg{scrollbar-width:none;-webkit-overflow-scrolling:touch}.seg::-webkit-scrollbar{display:none}
+.seg button{flex:1 0 auto;min-height:36px}
+/* Dokunma hedefleri ≥44px */
+.btn{min-height:44px}.chips button{min-height:36px}.aixi{width:40px;height:40px}
+.rfb{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;margin-left:4px;border-radius:50%;background:var(--card2);font-size:15px;vertical-align:middle}
+.rfb.spinning{animation:sp .8s linear infinite}
+.flt select{min-height:42px}

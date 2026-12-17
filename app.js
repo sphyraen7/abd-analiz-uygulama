@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '17.10.3';
+const APPV = '18.0.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -32,13 +32,14 @@ function loadTG() {
 const LS = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
 const ST = {
   get api() { return LS.get('api'); }, set api(v) { LS.set('api', v); },
+  get cf() { return LS.get('cf') || ''; }, set cf(v) { LS.set('cf', v || null); },   /* V18: Cloudflare okuma adresi (Adım 4) */
   get dk() { return LS.get('dk'); }, set dk(v) { LS.set('dk', v || null); },
   get tok() { const u = +LS.get('until') || 0; if (u <= Date.now()) { if (u) ST.clearTok(); return ''; } return LS.get('tok'); },
   get until() { return +LS.get('until') || 0; },
   setTok(t, u) { LS.set('tok', t); LS.set('until', String(u)); },
   clearTok() { LS.set('tok', null); LS.set('until', null); try { sessionStorage.removeItem('tok'); sessionStorage.removeItem('until'); } catch (e) {} },
   get lastOk() { return +LS.get('lastOk') || 0; }, set lastOk(v) { LS.set('lastOk', String(v)); },
-  reset() { ['api', 'dk', 'tok', 'until', 'lastOk'].forEach(k => LS.set(k, null)); try { Object.keys(localStorage).filter(k => k.indexOf('c_') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) {} }
+  reset() { ['api', 'cf', 'dk', 'tok', 'until', 'lastOk'].forEach(k => LS.set(k, null)); try { Object.keys(localStorage).filter(k => k.indexOf('c_') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) {} }
 };
 const theme = t => { document.documentElement.dataset.theme = t; LS.set('theme', t); const m = $('meta[name=theme-color]'); if (m) m.content = t === 'light' ? '#F2F3F7' : '#0F1218'; };
 function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 3200); }
@@ -64,9 +65,9 @@ async function tfetch(url, opt, tmo) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), tmo || API_TMO);
   try { return await fetch(url, Object.assign({signal: c.signal, redirect: 'follow'}, opt || {})); } finally { clearTimeout(t); }
 }
-async function callOnce(payload) {
+async function callOnce(payload, url, tmo) {
   let r;
-  try { r = await tfetch(ST.api, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(payload)}); }
+  try { r = await tfetch(url || ST.api, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(payload)}, tmo); }
   catch (e) {
     if (e.name === 'AbortError') throw apiErr('AG-3', 'Sunucu yanıt vermedi (20 sn)');
     if (navigator.onLine === false) throw apiErr('AG-1', 'İnternet bağlantısı yok');
@@ -87,6 +88,11 @@ async function call(op, body, opt) {
   if (!ST.api) throw apiErr('AD-1', 'Uygulama adresi kayıtlı değil');
   const payload = Object.assign({app: 'ABD', op, tok: ST.tok}, body || {});
   let j;
+  /* V18 (Adım 4): okumalar önce Cloudflare'den (milisaniyeler); ulaşılamazsa veya Sheets'e erişemezse doğrudan Apps Script */
+  if (ST.cf && CF_READ[op] && !opt.noCf) {
+    try { const c = await callOnce(payload, ST.cf, 9000); if (c && (c.ok || (c.code && c.code !== 'AG'))) { ST.lastOk = Date.now(); if (!c.ok && c.code === 'OTURUM' && !opt.noLock) { ST.clearTok(); showPin(); } return c; } }
+    catch (e) { if (e.code === 'ER-3' || e.code === 'ER-2') ST.cf = ''; }
+  }
   try { j = await callOnce(payload); }
   catch (e) {
     /* Yeniden deneme yalnız okumalarda: yazma isteği iki kez gitmesin. */
@@ -98,6 +104,8 @@ async function call(op, body, opt) {
   if (!j.ok && j.code === 'OTURUM' && !opt.noLock) { ST.clearTok(); showPin(); }
   return j;
 }
+const CF_READ = {dash: 1, port: 1, opps: 1, intel: 1, fin: 1, kur: 1, all: 1, stock: 1};
+function cfLearn() { if (Date.now() - (+LS.get('cfChk') || 0) < 6 * 3600000) return; call('me', null, {noCf: true}).then(j => { if (j && j.ok && j.data) { ST.cf = j.data.cf || ''; LS.set('cfChk', String(Date.now())); } }).catch(() => {}); }
 async function read(op, body) {
   const key = 'c_' + op + (body && body.t ? '_' + body.t : '');
   try {
@@ -243,6 +251,7 @@ function start() {
   if (TG) { try { TG.BackButton.onClick(() => history.back()); } catch (e) {} }
   window.onhashchange = route; route();
   setTimeout(() => read('sys').catch(() => {}), 2500);   /* kurum listesi ve ayarlar önceden gelsin (işlem formu için) */
+  cfLearn();
   /* V16.6: geri dönüldüğünde veri 1 dk'dan eskiyse tüm sekmeler tek istekte tazelenir */
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - ST.lastOk > FRESH_MS && ST.tok) { load.force = true; route(); } });
   window.addEventListener('online', () => { if (ST.tok) { load.force = true; route(); } });
@@ -256,11 +265,18 @@ function route() {
   F(h.slice(1));
 }
 function page(title, meta, body) { $('#app').innerHTML = `<header class="top"><h1>${esc(title)}</h1><div class="meta">${meta || ''}</div></header><main>${body}</main>`; }
+const hm = ms => { const x = new Date(ms); return String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0'); };
+const SES_TXT = {'AÇIK': '🟢 ABD piyasası açık', 'ÖNCESİ': '🟡 Seans öncesi', 'SONRASI': '🟡 Seans sonrası', 'KAPALI': '⚪ Piyasa kapalı'};
+const fvUrl = t => /^[A-Z][A-Z0-9.\-]{0,9}$/.test(String(t || '')) ? 'https://elite.finviz.com/quote.ashx?t=' + encodeURIComponent(t) + '&p=d' : '';
+const fvA = (t, cl) => { const u = fvUrl(t); return u ? `<a class="${cl || 'btn sec'}" href="${u}" target="_blank" rel="noopener noreferrer">📊 Finviz</a>` : ''; };
+const recTxt = r => !isN(r) ? '' : (r <= 1.5 ? 'Güçlü Al' : r <= 2.5 ? 'Al' : r <= 3.5 ? 'Tut' : r <= 4.5 ? 'Sat' : 'Güçlü Sat');
+const recTag = (r, up) => isN(r) ? `<span class="tag ${r <= 2.5 ? 't-add' : r <= 3.5 ? 't-hold' : 't-sell'}" title="Finviz analist ortalaması (1 güçlü al … 5 sat)">👥 ${fg(r, 1)} ${recTxt(r)}${isN(up) ? ' · hedef ' + pct(up, 0) : ''}</span>` : '';
 function stBadge(j) {
   if (!j) return '';
   if (j._offline) return `<span class="badge b-err" data-act="diag">ÇEVRİMDIŞI${j._at ? ' · ' + ago(j._at) : ''}</span>`;
   const d = j.data || {};
   const age = j._at ? ' <span class="mut mini">' + ago(j._at) + '</span>' : '';
+  const L = d.live; if (L && L.used && L.at) return '<span class="badge ' + (L.ses === 'AÇIK' ? 'b-ok' : 'b-mut') + '" data-act="refresh">' + (L.ses === 'AÇIK' ? 'CANLI' : 'SON') + ' · ' + hm(L.at) + '</span>' + age;
   if (d.liveAt) return '<span class="badge b-ok" data-act="refresh">CANLI · ' + esc(String(d.liveAt).slice(11, 16)) + '</span>' + age;
   return (d.fresh === false ? '<span class="badge b-old">ESKİ VERİ</span>' : '<span class="badge b-ok" data-act="refresh">GÜNCEL</span>') + age;
 }
@@ -342,7 +358,8 @@ function vPano() {
   load('dash', null, (j, fromCache) => {
     const d = j.data || {}; const cards = d.cards || [], order = d.order || [], byK = {}; cards.forEach(c => byK[c.k] = c);
     const metric = localStorage.getItem('mapMetric') || d.mapMetric || 'TOPLAM K/Z %';
-    const meta = `${stBadge(j)}<br>${esc(d.dataTime || '')}`;
+    const L = d.live || null;
+    const meta = `${stBadge(j)}<br>${L && L.ses ? esc(SES_TXT[L.ses] || L.ses) + ' · ' : ''}${L && L.used && L.at ? 'fiyat ' + hm(L.at) : esc(d.dataTime || '')} <button class="rfb" data-act="pnrf" aria-label="Yenile">↻</button>`;
     const kp = order.map(k => byK[k]).filter(Boolean).map(c => `<div class="kpi"><div class="l">${esc(c.label)}</div><div class="v num ${c.tone > 0 ? 'pos' : c.tone < 0 ? 'neg' : ''}">${esc(c.val)}</div><div class="s">${esc(c.sub)}</div></div>`).join('');
     const al = (d.alerts || []).slice(0, 8).map(a => `<div class="alert al${a.lvl}">${esc(a.txt)}</div>`).join('') || '<div class="empty">✓ Kritik uyarı yok</div>';
     const tw = d.twr || [], p = d.perf || {};
@@ -361,7 +378,15 @@ function vPano() {
     requestAnimationFrame(() => draw(metric));
     $('#mseg').onclick = e => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('mapMetric', b.dataset.m); $('#mseg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); draw(b.dataset.m); };
     if (!(d.map || []).length) $('#tm').outerHTML = '<div class="empty">Açık pozisyon yok</div>';
+    /* V18: seans açıkken Pano ekrandaysa dakikada bir sessizce tazelenir (fiyat Cloudflare'de dakikada bir güncellenir) */
+    clearTimeout(vPano.tm);
+    if (L && L.ses === 'AÇIK') vPano.tm = setTimeout(() => { if (/^#\/(pano)?$/.test(location.hash || '#/') && document.visibilityState === 'visible') { load.force = true; vPano(); } }, 60000);
   });
+}
+async function pnRefresh() {
+  const b = $('.rfb'); if (b) b.classList.add('spinning');
+  try { const j = await read('dash', {fresh: 1}); if (j && j.ok) { j._at = Date.now(); try { localStorage.setItem('c_dash', JSON.stringify(j)); } catch (e) {} } } catch (e) { toast('Yenilenemedi'); }
+  vPano();
 }
 /* ---------- PORTFÖY ---------- */
 function vPort(arg) {
@@ -382,9 +407,11 @@ function vPort(arg) {
         <div class="sub">${fg(p.sh, 2).replace(/,00$/, '')} lot · ort. ${usd(p.avg, 2)} · %${fg(p.w, 1)} · stop ${usd(p.stop, 2)}${p.stopSrc ? ' (' + esc(p.stopSrc) + ')' : ''}</div>${p.why && p.why[0] ? `<div class="sub">${esc(p.why[0])}</div>` : ''}${(d.thesis || {})[p.t] ? `<div class="sub amb">🧭 ${esc(d.thesis[p.t][0])}</div>` : ''}</div>
         <div class="r"><div class="num">${usd(p.v)}</div><div class="num mini ${cls(p.pl)}">${usdS(p.pl)} · ${pct(p.plPct)}</div><div class="num mini ${cls(p.day)}">bugün ${pct(p.day, 2)}</div></div>${aiIco('pos', '', p.t)}</div>`).join('') || '<div class="empty">Açık pozisyon yok</div>'}</div>
         <div class="btns"><button class="btn grn" data-act="trade">+ İşlem gir</button><button class="btn sec" data-act="div">+ Temettü</button></div>`;
-    else if (seg === 'kapanan') body = `<div class="card list">${(d.closed || []).map(c => `<div class="row"><div class="grow"><div><span class="tk">${esc(c.t)}</span> <span class="mut mini">${esc(dmy(c.d))} · ${esc(c.br || '')}</span></div>
+    else if (seg === 'kapanan') { const F = fltGet('cl'), C = (d.closed || []).filter(c => fltPass(F, c.d)), sp = C.reduce((a, c) => a + (isN(c.pl) ? c.pl : 0), 0), stl = C.reduce((a, c) => a + (isN(c.plTL) ? c.plTL : 0), 0), win = C.filter(c => c.pl > 0).length;
+      body = `<div class="card">${fltBar('cl', (d.closed || []).map(c => c.d))}<div class="kpis" style="margin-bottom:0"><div class="kpi"><div class="l">İŞLEM</div><div class="v num">${C.length}</div><div class="s">${C.length ? '%' + fg(win / C.length * 100, 0) + ' kârlı' : '–'}</div></div>
+        <div class="kpi"><div class="l">GERÇEKLEŞEN K/Z</div><div class="v num ${cls(sp)}">${usdS(sp)}</div><div class="s ${cls(stl)}">${tlS(stl)}</div></div></div></div>` + `<div class="card list">${C.map(c => `<div class="row"><div class="grow"><div><span class="tk">${esc(c.t)}</span> <span class="mut mini">${esc(dmy(c.d))} · ${esc(c.br || '')}</span></div>
         <div class="sub">${fg(c.q, 2).replace(/,00$/, '')} lot · ${usd(c.avg, 2)} → ${usd(c.px, 2)}${isN(c.hold) ? ' · ' + c.hold + ' gün' : ''}${isN(c.R) ? ' · ' + fg(c.R, 1) + 'R' : ''}</div></div>
-        <div class="r"><div class="num ${cls(c.pl)}">${usdS(c.pl)}</div><div class="num mini ${cls(c.plTL)}">${tlS(c.plTL)}</div></div></div>`).join('') || '<div class="empty">Kapanan işlem yok</div>'}</div>`;
+        <div class="r"><div class="num ${cls(c.pl)}">${usdS(c.pl)}</div><div class="num mini ${cls(c.plTL)}">${tlS(c.plTL)}</div></div></div>`).join('') || '<div class="empty">Bu süzgeçte kapanan işlem yok</div>'}</div>`; }
     else { const mc = d.mc; body = `<div class="card"><h2>Sektör ağırlıkları</h2>${(d.sectors || []).map(s => `<div style="margin:8px 0"><div class="kv" style="border:0;padding:0"><span>${esc(s.k)}</span><span class="num">%${fg(s.w, 1)}</span></div><div class="bar"><i style="width:${Math.min(100, s.w)}%;background:var(--acc)"></i></div></div>`).join('') || '<div class="empty">Veri yok</div>'}</div>
       <div class="card"><h2>Risk simülasyonu (1 yıl)</h2>${mc ? `<div class="grid3 mini num"><div><span class="mut">Kötü (%5)</span><br><b class="${cls(mc.p5)}">${pct(mc.p5)}</b></div><div><span class="mut">Medyan</span><br><b class="${cls(mc.p50)}">${pct(mc.p50)}</b></div><div><span class="mut">İyi (%95)</span><br><b class="${cls(mc.p95)}">${pct(mc.p95)}</b></div></div>
         <div class="kv mini"><span>Zarar olasılığı</span><span class="num">%${esc(mc.pLoss)}</span></div><div class="kv mini"><span>−%20 düşüş olasılığı</span><span class="num">%${esc(mc.pDD20)}</span></div><div class="hint">Son 1 yılın günlük getirileri 10 günlük bloklarla 1.000 kez yeniden örneklendi; garanti değildir.</div>` : '<div class="empty">Gece Faz B\'den sonra hesaplanır</div>'}
@@ -403,7 +430,8 @@ function vKurum(head, pj) {
     const B = K.brokers.filter(x => (sB === 'Tümü' || x.b === sB) && (sA === 'Tümü' || x.an === sA)), ks = new Set(B.map(x => x.k));
     const sum = f => B.reduce((a, x) => a + (isN(x[f]) ? x[f] : 0), 0);
     const v = sum('val'), cost = sum('cost'), pl = v - cost, hasK = isN(K.kur) && K.kur > 0, tlv = x => hasK ? tl(x) : 'kur yok', tlsv = x => hasK ? tlS(x) : '–';
-    const pos = (K.pos || []).filter(p => ks.has(p.k)), tr = (K.tr || []).filter(t => ks.has(t.k)).slice(0, 60);
+    const FT = fltGet('tr'), trAll = (K.tr || []).filter(t => ks.has(t.k)), pos = (K.pos || []).filter(p => ks.has(p.k)), tr = trAll.filter(t => fltPass(FT, t.d)).slice(0, 300);
+    const trPl = tr.reduce((a, t) => a + (isN(t.pl) ? t.pl : 0), 0), trTL = tr.reduce((a, t) => a + (isN(t.plTL) ? t.plTL : 0), 0), trFee = tr.reduce((a, t) => a + (isN(t.fee) ? t.fee : 0), 0);
     const multi = acs.length > 1 && K.brokers.some(x => x.a > 1);
     const lbl = k => { const x = K.brokers.find(y => y.k === k); return x ? (multi ? esc(x.an) + ' · ' : '') + esc(x.b) : esc(k); };
     const fy = {}; B.forEach(x => (x.fy || []).forEach(y => { const o = fy[y.y] = fy[y.y] || {fb: 0, fs: 0, ftl: 0, vol: 0}; o.fb += y.fb || 0; o.fs += y.fs || 0; o.ftl += y.ftl || 0; o.vol += y.vol || 0; }));
@@ -416,7 +444,10 @@ function vKurum(head, pj) {
       `<div class="card list"><h2>Hisseler (${pos.length})</h2>${pos.map(p => `<div class="row" data-go="#/hisse/${esc(p.t)}"><div class="grow"><div><span class="tk">${esc(p.t)}</span> <span class="mut mini">${lbl(p.k)}</span></div>
         <div class="sub">${fg(p.sh, 4).replace(/,?0+$/, '')} lot · ort. ${usd(p.avg, 2)} · ${usd(p.px, 2)}</div></div><div class="r"><div class="num">${usd(p.val)}</div><div class="num mini ${cls(p.pl)}">${usdS(p.pl)} · ${pct(p.plPct)}</div><div class="num mini ${cls(p.plTL)}">${tlS(p.plTL)}</div></div></div>`).join('') || '<div class="empty">Bu seçimde açık pozisyon yok</div>'}</div>` +
       `<div class="card"><h2>Komisyon — yıllara göre</h2>${Object.keys(fy).sort().reverse().map(y => `<div class="kv"><span>${esc(y)}</span><span class="num">${usd(fy[y].fb + fy[y].fs, 2)} · ${tl(fy[y].ftl)} · hacmin %${fg(fy[y].vol ? (fy[y].fb + fy[y].fs) / fy[y].vol * 100 : 0, 2)}</span></div>`).join('') || '<div class="empty">Komisyon kaydı yok</div>'}</div>` +
-      `<div class="card list"><h2>İşlem geçmişi</h2>${tr.map(t => `<div class="row" style="cursor:default"><div class="grow"><div><span class="tk">${esc(t.t)}</span> <span class="tag ${t.s === 'SAT' ? 't-sell' : t.s === 'AL' ? 't-add' : 't-hold'}">${esc(t.s)}</span> <span class="mut mini">${esc(dmy(t.d))} · No ${esc(t.no)}</span></div>
+      `<div class="card"><h2>İşlem geçmişi</h2>${fltBar('tr', trAll.map(t => t.d))}
+        <div class="kpis" style="margin-bottom:0"><div class="kpi"><div class="l">İŞLEM</div><div class="v num">${tr.length}</div><div class="s">${tr.filter(t => t.s === 'AL').length} alış · ${tr.filter(t => t.s === 'SAT').length} satış · ${tr.filter(t => /TEMETT/.test(t.s)).length} temettü</div></div>
+        <div class="kpi"><div class="l">GERÇEKLEŞEN K/Z</div><div class="v num ${cls(trPl)}">${usdS(trPl)}</div><div class="s">${tlS(trTL)} · kom. ${usd(trFee, 2)}</div></div></div></div>
+      <div class="card list">${tr.map(t => `<div class="row" style="cursor:default"><div class="grow"><div><span class="tk">${esc(t.t)}</span> <span class="tag ${t.s === 'SAT' ? 't-sell' : t.s === 'AL' ? 't-add' : 't-hold'}">${esc(t.s)}</span> <span class="mut mini">${esc(dmy(t.d))} · No ${esc(t.no)}</span></div>
         <div class="sub">${lbl(t.k)} · ${isN(t.q) ? fg(t.q, 4).replace(/,?0+$/, '') + ' lot · ' : ''}${usd(t.px, 2)} · kom. ${usd(t.fee, 2)}</div></div><div class="r">${isN(t.pl) ? `<div class="num ${cls(t.pl)}">${usdS(t.pl)}</div><div class="num mini ${cls(t.plTL)}">${tlS(t.plTL)}</div>` : isN(t.amt) ? `<div class="num">${usd(t.amt, 2)}</div>` : ''}</div></div>`).join('') || '<div class="empty">İşlem yok</div>'}</div>` +
       `<div class="card list"><h2>Son değişiklikler (defter)</h2>${(K.chg || []).slice(0, 25).map(c => `<div class="row" style="cursor:default"><div class="grow"><div class="mini"><b>${esc(c.t)}</b> No ${esc(c.no)} · ${esc(c.f)} <span class="mut">${esc(c.src)}</span></div>
         <div class="sub">${esc(c.old || '—')} → ${esc(c.nw || '—')} · ${esc(c.at)}</div></div><div class="r">${/GERİ/.test(c.st) ? '<span class="tag t-hold">geri alındı</span>' : `<button class="btn sec" data-act="undo" data-id="${esc(c.id)}">↩ Geri al</button>`}</div></div>`).join('') || '<div class="empty">Kayıtlı değişiklik yok</div>'}</div>
@@ -436,23 +467,75 @@ function oppCard(c, kind, seg) {
     <div class="sub">${esc(c.co)} · ${esc(c.setup || '')}</div></div><div class="r"><div class="num" style="font-size:20px;font-weight:700">${esc(c.score ?? '–')}</div><div class="num mini ${cls(c.chg)}">${pct(c.chg, 2)}</div></div></div>
     <div class="grid3 mini num" style="margin-top:6px"><div><span class="mut">Giriş</span><br>${usd(c.entry, 2)}</div><div><span class="mut">Stop</span><br>${usd(c.stop, 2)}</div><div><span class="mut">Hedef</span><br>${usd(c.t1, 2)}${isN(c.rr) ? ' · ' + fg(c.rr, 1) + 'R' : ''}</div></div>
     ${c.ai && c.ai.ozet ? `<div class="sum ai">${esc(c.ai.ozet)}</div>` : c.sum ? `<div class="sum">${esc(c.sum)}</div>` : ''}
-    <div class="btns">${aiBtn('cand', seg || kind, c.t, "AI'ya sor")}<button class="btn sec" data-act="ai" data-t="${esc(c.t)}">🤖 AI iste</button><button class="btn sec" data-act="watch" data-t="${esc(c.t)}">+ İzle</button>${isN(c.dE) && c.dE >= 0 && c.dE <= 10 ? `<span class="tag t-trim" style="align-self:center">bilanço ${c.dE} gün</span>` : ''}</div></div>`;
+    ${isN(c.rec) || isN(c.tgt) ? `<div class="mini" style="margin-top:6px">${recTag(c.rec, c.up)}${isN(c.tgt) ? ` <span class="mut">analist hedefi ${usd(c.tgt, 2)}</span>` : ''}</div>` : ''}
+    <div class="btns">${aiBtn('cand', seg || kind, c.t, "AI'ya sor")}<button class="btn sec" data-act="watch" data-t="${esc(c.t)}">+ İzle</button>${fvA(c.t)}${isN(c.dE) && c.dE >= 0 && c.dE <= 10 ? `<span class="tag t-trim" style="align-self:center">bilanço ${c.dE} gün</span>` : ''}</div></div>`;
 }
 function vFirsat(arg) {
   load('opps', null, (j) => {
     const d = j.data || {}, seg = arg[0] || 'swing';
-    const S = [['swing', 'Swing'], ['uzun', 'Uzun vade'], ['izleme', 'İzleme'], ['tarama', 'Taramalar'], ['tv', 'TV Alarm'], ['tvs', 'TV Tarama']];
+    if (seg === 'tvs') { location.hash = '#/firsat/tv'; return; }   /* V18: TV Tarama kaldırıldı */
+    const S = [['swing', 'Swing'], ['uzun', 'Uzun vade'], ['top', 'İlk 100'], ['izleme', 'İzleme'], ['tarama', 'Taramalar'], ['tv', 'TV Alarm']];
     let body = '';
     const aiTop = (s, lbl, n) => n ? `<div class="card"><div class="btns" style="margin-top:0">${aiBtn('list', s, '', lbl, ' ')}</div><div class="hint">Listeyi portföyünüze göre değerlendiren hazır soru (ChatGPT · Claude · Gemini). Tek hisse için kartlardaki 💬.</div></div>` : '';
     if (seg === 'swing') body = aiTop('sw', 'Swing listesini AI\'ya sor', (d.sw || []).length) + ((d.sw || []).map(c => oppCard(c, 'sw', 'sw')).join('') || '<div class="card empty">Bugün swing adayı yok</div>');
     else if (seg === 'uzun') body = aiTop('lt', 'Uzun vade listesini AI\'ya sor', (d.lt || []).length) + ((d.lt || []).map(c => oppCard(c, 'lt', 'lt')).join('') || '<div class="card empty">Bugün uzun vade adayı yok</div>');
     else if (seg === 'izleme') body = aiTop('watch', 'İzleme listemi AI\'ya sor', (d.watch || []).length) + ((d.watch || []).map(c => oppCard(c, 'sw', 'watch')).join('') || '<div class="card empty">İzleme listesi boş</div>');
+    else if (seg === 'top') body = topView(d.top || []);
     else if (seg === 'tarama') body = `<div class="card list">${(d.scans || []).map(s => `<div class="row" style="cursor:default"><div class="grow"><div><span class="tk">${esc(s.code)}</span> ${esc(s.name)}</div><div class="sub">${(s.top || []).map(t => `<a href="#/hisse/${esc(t)}">${esc(t)}</a>`).join(' · ') || '—'}</div></div><div class="r num">${s.n}</div>${(s.top || []).length ? aiIco('list', 'scan:' + s.code, '') : ''}</div>`).join('')}</div><div class="hint" style="margin:0 4px">💬 bir taramanın en üst sonuçlarını, taramanın amacına ve portföyünüze göre değerlendiren soruyu hazırlar.</div>`;
-    else if (seg === 'tv' || seg === 'tvs') { const md = seg === 'tvs' ? 'sc' : 'al'; vTv(arg.slice(1), '#/firsat/' + seg, (badge, html) => { page('Fırsatlar', badge, `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` + (md === 'al' ? aiTop('tv', 'Sinyalleri AI\'ya sor (temel + portföy)', (d.tv || []).length) : `<div class="hint" style="margin:0 4px 8px">🌙 TradingView gece tarayıcısı sonuçları (00:15–01:00). Alarmlar "TV Alarm" sekmesinde.</div>`) + html);
+    else if (seg === 'tv') { const md = 'al'; vTv(arg.slice(1), '#/firsat/' + seg, (badge, html) => { page('Fırsatlar', badge, `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` + (md === 'al' ? aiTop('tv', 'Sinyalleri AI\'ya sor (temel + portföy)', (d.tv || []).length) : `<div class="hint" style="margin:0 4px 8px">🌙 TradingView gece tarayıcısı sonuçları (00:15–01:00). Alarmlar "TV Alarm" sekmesinde.</div>`) + html);
       $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; }; }, md); return; }
     page('Fırsatlar', stBadge(j), `<div class="seg" id="fseg">${S.map(s => `<button data-s="${s[0]}" class="${s[0] === seg ? 'on' : ''}">${s[1]}</button>`).join('')}</div>${body}`);
     $('#fseg').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = '#/firsat/' + b.dataset.s; };
+    segIntoView('#fseg');
+    if (seg === 'top') { const q = $('#topq'); if (q) { q.value = TOPQ; q.oninput = () => { TOPQ = q.value; TOPN = 25; const el = $('#toplist'); if (el) el.innerHTML = topRows(d.top || []); }; } }
   });
+}
+/* ---------- V18: tarih süzgeci — İşlem geçmişi ve Kapanan işlemlerde aynı bileşen (yıl · ay · tarih aralığı · kısayollar) ---------- */
+const AYLAR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+function fltGet(id) { try { const f = JSON.parse(LS.get('flt_' + id) || '{}'); return {y: f.y || '', m: f.m || '', from: f.from || '', to: f.to || ''}; } catch (e) { return {y: '', m: '', from: '', to: ''}; } }
+function fltSet(id, f) { LS.set('flt_' + id, JSON.stringify(f)); }
+function fltPass(f, d) {
+  d = String(d || '').slice(0, 10); if (!d) return !(f.y || f.m || f.from || f.to);
+  if (f.y && d.slice(0, 4) !== f.y) return false; if (f.m && d.slice(5, 7) !== f.m) return false;
+  if (f.from && d < f.from) return false; if (f.to && d > f.to) return false; return true;
+}
+function fltAct(d) {
+  const now = new Date(), y = String(now.getFullYear()), m = String(now.getMonth() + 1).padStart(2, '0'), pm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const f = {all: {}, ay: {y, m}, yil: {y}, gecen: {y: String(pm.getFullYear()), m: String(pm.getMonth() + 1).padStart(2, '0')}}[d.q] || {};
+  fltSet(d.id, Object.assign({y: '', m: '', from: '', to: ''}, f)); route();
+}
+function fltBar(id, dates) {
+  const f = fltGet(id), years = [...new Set(dates.map(d => String(d || '').slice(0, 4)).filter(x => /^\d{4}$/.test(x)))].sort().reverse();
+  const on = q => { const now = new Date(), y = String(now.getFullYear()), m = String(now.getMonth() + 1).padStart(2, '0'); return q === 'all' ? !(f.y || f.m || f.from || f.to) : q === 'yil' ? f.y === y && !f.m && !f.from && !f.to : q === 'ay' ? f.y === y && f.m === m : false; };
+  return `<div class="flt"><div class="chips" style="margin-top:0">${[['all', 'Tümü'], ['ay', 'Bu ay'], ['gecen', 'Geçen ay'], ['yil', 'Bu yıl']].map(x => `<button class="${on(x[0]) ? 'on' : ''}" data-act="flt" data-id="${id}" data-q="${x[0]}">${x[1]}</button>`).join('')}</div>
+    <div class="grid2"><select data-flt="${id}" data-k="y"><option value="">Yıl: tümü</option>${years.map(y => `<option${y === f.y ? ' selected' : ''}>${y}</option>`).join('')}</select>
+    <select data-flt="${id}" data-k="m"><option value="">Ay: tümü</option>${AYLAR.map((a, i) => { const v = String(i + 1).padStart(2, '0'); return `<option value="${v}"${v === f.m ? ' selected' : ''}>${a}</option>`; }).join('')}</select>
+    <div><label class="f" style="margin-top:6px">Başlangıç</label><input type="date" data-flt="${id}" data-k="from" value="${esc(f.from)}"></div><div><label class="f" style="margin-top:6px">Bitiş</label><input type="date" data-flt="${id}" data-k="to" value="${esc(f.to)}"></div></div></div>`;
+}
+document.addEventListener('change', e => { const el = e.target.closest('[data-flt]'); if (!el) return; const f = fltGet(el.dataset.flt); f[el.dataset.k] = el.value || ''; fltSet(el.dataset.flt, f); route(); });
+/* ---------- V18: İLK 100 — hızlı arama, sıralama, 25'erli sayfalama (telefonda kasmaz) ---------- */
+let TOPN = 25, TOPQ = '';
+function segIntoView(sel) { try { const on = $(sel + ' button.on'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'}); } catch (e) {} }
+function topSorted(L) {
+  const k = LS.get('topSort') || 'puan', q = TOPQ.trim().toLocaleUpperCase('tr');
+  const f = q ? L.filter(x => (x.t + ' ' + (x.co || '') + ' ' + (x.sec || '')).toLocaleUpperCase('tr').indexOf(q) >= 0) : L.slice();
+  const by = {puan: x => Math.max(x.sw || 0, x.lt || 0), swing: x => x.sw || 0, uzun: x => x.lt || 0, analist: x => isN(x.rec) ? -x.rec : -9, hedef: x => isN(x.up) ? x.up : -999}[k] || (x => 0);
+  return k === 'puan' && !q ? f : f.sort((a, b) => by(b) - by(a));
+}
+function topRows(L) {
+  const R = topSorted(L), shown = R.slice(0, TOPN);
+  return shown.map((x, i) => `<div class="row" data-go="#/hisse/${esc(x.t)}"><span class="mut mini" style="width:22px">${i + 1}</span><div class="grow"><div><span class="tk">${esc(x.t)}</span> ${x.held ? '<span class="tag t-src">portföy</span> ' : ''}${decTag(x.swDec)}</div>
+    <div class="sub">${esc(x.co)}${x.sec ? ' · ' + esc(x.sec) : ''}</div><div class="mini" style="margin-top:3px">${recTag(x.rec, x.up)}</div></div>
+    <div class="r"><div class="num"><b>${esc(x.sw ?? '–')}</b> <span class="mut">/ ${esc(x.lt ?? '–')}</span></div><div class="num mini ${cls(x.chg)}">${usd(x.px, 2)} ${pct(x.chg, 1)}</div></div>${fvUrl(x.t) ? `<a class="aixi" href="${fvUrl(x.t)}" target="_blank" rel="noopener noreferrer" aria-label="Finviz">📊</a>` : ''}</div>`).join('')
+    + (R.length > TOPN ? `<div class="btns"><button class="btn sec full" data-act="topmore">Daha fazla göster (${R.length - TOPN})</button></div>` : '') + (R.length ? '' : '<div class="empty">Eşleşen hisse yok</div>');
+}
+function topView(L) {
+  if (!L.length) return '<div class="card empty">İlk 100 listesi bir sonraki analizden sonra gelir.</div>';
+  const k = LS.get('topSort') || 'puan';
+  return `<div class="card"><div class="search"><input id="topq" placeholder="Ara: ticker, şirket, sektör" style="text-transform:none"></div>
+    <div class="chips">${[['puan', 'Sıra'], ['swing', 'Swing'], ['uzun', 'Uzun vade'], ['analist', 'Analist'], ['hedef', 'Hedef %']].map(x => `<button class="${x[0] === k ? 'on' : ''}" data-act="topsort" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
+    <div class="hint" style="margin-top:0">Sayı: swing / uzun vade puanı · 👥 Finviz analist ortalaması (1 güçlü al … 5 sat) · 📊 Finviz sayfası</div></div>
+    <div class="card list" id="toplist">${topRows(L)}</div>`;
 }
 /* ---------- HİSSE ---------- */
 function vHisse(arg) {
@@ -466,7 +549,8 @@ function vHisse(arg) {
     const closes = (d.hist || []).map(x => x[1]);
     page(d.t, `<span class="num ${cls(d.chg)}">${usd(d.px, 2)} ${pct(d.chg, 2)}</span>`, `<div class="card">${form}</div>
       <div class="card"><h2><span style="text-transform:none">${esc(d.co)}</span> <span class="mut" style="text-transform:none">${esc(d.sec)}</span></h2>${lineChart([closes], ['#5AA2FF'], {h: 140, zero: false})}<div class="hint">Son 6 ay · ${esc(d.ind)}</div>
-      <div class="btns"><a class="btn" href="${esc(d.tv)}" target="_blank" rel="noopener">TradingView'de aç</a><button class="btn sec" data-act="ai" data-t="${esc(d.t)}">🤖 AI iste</button><button class="btn sec" data-act="watch" data-t="${esc(d.t)}">+ İzle</button></div></div>
+      <div class="btns"><a class="btn" href="${esc(d.tv)}" target="_blank" rel="noopener noreferrer">TradingView</a>${fvA(d.t)}<button class="btn sec" data-act="ai" data-t="${esc(d.t)}">🤖 AI iste</button><button class="btn sec" data-act="watch" data-t="${esc(d.t)}">+ İzle</button></div>
+      ${isN(fu.recom) || isN(fu.target) ? `<div class="kv" style="margin-top:8px"><span>Analist (Finviz)</span><span class="num">${recTag(fu.recom, isN(fu.target) && d.px ? (fu.target / d.px - 1) * 100 : null)}${isN(fu.target) ? ' ' + usd(fu.target, 2) : ''}</span></div>` : ''}</div>
       ${h ? `<div class="card"><h2>Pozisyonum ${actTag(h.act)}</h2><div class="kv"><span>Lot · ortalama</span><span class="num">${fg(h.sh, 2)} · ${usd(h.avg, 2)}</span></div><div class="kv"><span>K/Z</span><span class="num ${cls(h.pl)}">${pct(h.pl)}</span></div>
         <div class="kv"><span>Stop</span><span class="num">${usd(h.stop, 2)} ${esc(h.src || '')}</span></div><div class="kv"><span>Hedef</span><span class="num">${usd(h.tgt, 2)}</span></div>${h.why ? `<div class="sum">${esc(h.why)}</div>` : ''}</div>` : ''}
       <div class="card"><h2>Swing ${decTag(sw.dec)} <span class="num">${esc(sw.score ?? '–')}</span></h2>${radar(sw.radar || [], '#5AA2FF')}
@@ -483,7 +567,7 @@ function vHisse(arg) {
       <div class="card"><h2>Teknik · Temel</h2><div class="grid2 mini">
         <div><div class="kv"><span>RSI</span><span class="num">${fg(te.rsi, 0)}</span></div><div class="kv"><span>SMA50 / 200</span><span class="num">${pct(te.s50)} / ${pct(te.s200)}</span></div><div class="kv"><span>RS (1–99)</span><span class="num">${esc(te.rs ?? '–')}</span></div><div class="kv"><span>ATR %</span><span class="num">${fg(te.atr, 1)}</span></div><div class="kv"><span>1 yıl</span><span class="num ${cls(te.pY)}">${pct(te.pY)}</span></div></div>
         <div><div class="kv"><span>F/K · ileri</span><span class="num">${fg(fu.pe, 1)} · ${fg(fu.fpe, 1)}</span></div><div class="kv"><span>PEG</span><span class="num">${fg(fu.peg, 2)}</span></div><div class="kv"><span>ROE</span><span class="num">${pct(fu.roe)}</span></div><div class="kv"><span>Satış çeyrek</span><span class="num">${pct(fu.salesQ)}</span></div><div class="kv"><span>Short float</span><span class="num">${fg(fu.shortF, 1)}%</span></div></div></div>
-        ${d.earn ? `<div class="hint">Bilanço: ${esc(dmy(d.earn.d))} (${esc(d.earn.days)} gün) ${esc(d.earn.ses)}</div>` : ''}</div>
+        ${d.earn ? `<div class="hint">Bilanço: ${esc(dmy(d.earn.d))} (${isN(d.earn.days) && d.earn.days < 0 ? 'geçti' : esc(d.earn.days) + ' gün'}) ${esc(d.earn.ses)}</div>` : ''}</div>
       <div class="card list"><h2>Haberler</h2>${(d.news || []).map(n => `<div class="row" style="cursor:default"><div class="grow"><div class="mini">${esc(n.title)}</div><div class="sub">${esc(n.d)} · ${esc(n.etki || '')}</div></div></div>`).join('') || '<div class="empty">Haber yok</div>'}</div>`);
     bindSearch();
   });
@@ -671,10 +755,12 @@ function divSheet() {
 }
 /* CSP: satır içi olay işleyicisi yok — tek tıklama dağıtıcısı */
 document.addEventListener('click', e => {
+  if (e.target.closest('a[href^="http"]')) return;   /* V18: satır içindeki dış bağlantı (Finviz) satırı açmaz */
   const a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
   if (g && !(a && g.contains(a))) { location.hash = g.dataset.go; return; }   /* V17.4: satırdaki 💬 düğmesi satırı açmaz */
   if (!a) return; const d = a.dataset;
-  ({tvai: () => tvAct('tvai', d.d), tvsend: () => tvAct('tvsend', d.d), tvhide: () => tvAct('tvhide', d.d, d.base), tvold: () => tvAct('tvold', '', d.base, d.m), tvchip: () => { a.classList.toggle('on'); a.style.background = a.classList.contains('on') ? 'var(--acc,#4a8cff)' : ''; a.style.color = a.classList.contains('on') ? '#fff' : ''; }, tvfapply: () => tvFapply(d.m), aix: () => aiSheet(d.k, d.s, d.t), aixgo: () => aixGo(d.key, d.u, d.in === '1'), aixcopy: () => aixCopy(d.key), pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
+  ({pnrf: () => pnRefresh(), flt: () => fltAct(d), topmore: () => { TOPN += 25; route(); }, topsort: () => { LS.set('topSort', d.v); TOPN = 25; route(); },
+    tvai: () => tvAct('tvai', d.d), tvsend: () => tvAct('tvsend', d.d), tvhide: () => tvAct('tvhide', d.d, d.base), tvold: () => tvAct('tvold', '', d.base, d.m), tvchip: () => { a.classList.toggle('on'); a.style.background = a.classList.contains('on') ? 'var(--acc,#4a8cff)' : ''; a.style.color = a.classList.contains('on') ? '#fff' : ''; }, tvfapply: () => tvFapply(d.m), aix: () => aiSheet(d.k, d.s, d.t), aixgo: () => aixGo(d.key, d.u, d.in === '1'), aixcopy: () => aixCopy(d.key), pxack: () => pxAck(d.k), undo: () => undoChg(d.id), gem: () => gemini(d.t), ai: () => askAI([d.t]), watch: () => watchAdd(d.t), upd: () => upd(d.k), devdel: () => devDel(d.id), trade: tradeSheet, div: divSheet, theme: () => { theme(d.v); route(); }, retry: () => { load.force = true; route(); }, diag: () => showDiag(route), refresh: () => { load.force = true; route(); }}[d.act] || (() => {}))();
 });
 /* V16.5: Telegram betiği önce yüklenir (yalnız Telegram içinde), sonra uygulama açılır. */
 loadTG().then(t => {
