@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '18.0.0';
+const APPV = '18.0.1';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -105,7 +105,7 @@ async function call(op, body, opt) {
   return j;
 }
 const CF_READ = {dash: 1, port: 1, opps: 1, intel: 1, fin: 1, kur: 1, all: 1, stock: 1};
-function cfLearn() { if (Date.now() - (+LS.get('cfChk') || 0) < 6 * 3600000) return; call('me', null, {noCf: true}).then(j => { if (j && j.ok && j.data) { ST.cf = j.data.cf || ''; LS.set('cfChk', String(Date.now())); } }).catch(() => {}); }
+function cfLearn() { if (ST.cf && Date.now() - (+LS.get('cfChk') || 0) < 6 * 3600000) return; call('me', null, {noCf: true}).then(j => { if (j && j.ok && j.data) { ST.cf = j.data.cf || ''; LS.set('cfChk', String(Date.now())); } }).catch(() => {}); }
 async function read(op, body) {
   const key = 'c_' + op + (body && body.t ? '_' + body.t : '');
   try {
