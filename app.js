@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '18.1.0';
+const APPV = '18.1.1';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -280,7 +280,7 @@ function stBadge(j) {
   const d = j.data || {};
   const age = j._at ? ' <span class="mut mini">' + ago(j._at) + '</span>' : '';
   const L = d.live; if (L && L.used && L.at) return '<span class="badge ' + (L.ses === 'AÇIK' ? 'b-ok' : 'b-mut') + '" data-act="refresh">' + (L.ses === 'AÇIK' ? 'CANLI' : 'SON') + ' · ' + hm(L.at) + '</span>' + age;
-  if (d.liveAt) return '<span class="badge b-ok" data-act="refresh">CANLI · ' + esc(String(d.liveAt).slice(11, 16)) + '</span>' + age;
+  if (d.liveAt) return '<span class="badge b-mut" data-act="refresh" title="Sheets\'teki son fiyat saati">FİYAT · ' + esc(String(d.liveAt).slice(11, 16)) + '</span>' + age;   /* V18.1.1: Sheets fiyatı "CANLI" diye gösterilmez */
   return (d.fresh === false ? '<span class="badge b-old">ESKİ VERİ</span>' : '<span class="badge b-ok" data-act="refresh">GÜNCEL</span>') + age;
 }
 /* V16.6: tüm özetler tek istekte (sunucu V16.5+). Eski sunucuda 'all' yoksa her sekme kendi isteğine döner. */
