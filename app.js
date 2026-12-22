@@ -2,7 +2,7 @@
  * Veri yalnız Apps Script API'sinden gelir (Faz 3); hiçbir hesap burada yeniden yapılmaz → Sheets ile aynı rakam.
  * Depolama: API adresi + cihaz anahtarı + oturum (localStorage, 6 saat), son görülen veriler (çevrimdışı görünüm). */
 'use strict';
-const APPV = '18.2.0';
+const APPV = '18.3.0';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = x => String(x === null || x === undefined ? '' : x).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isN = x => typeof x === 'number' && isFinite(x);
@@ -543,8 +543,8 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-fl
 let TOPN = 25, TOPQ = '';
 function segIntoView(sel) { try { const on = $(sel + ' button.on'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'}); } catch (e) {} }
 function topSorted(L) {
-  const k = LS.get('topSort') || 'puan', q = TOPQ.trim().toLocaleUpperCase('tr');
-  const f = q ? L.filter(x => (x.t + ' ' + (x.co || '') + ' ' + (x.sec || '')).toLocaleUpperCase('tr').indexOf(q) >= 0) : L.slice();
+  const k = LS.get('topSort') || 'puan', nz = x => String(x || '').toLowerCase().replace(/i\u0307|ı/g, 'i'), q = nz(TOPQ.trim());   /* 18.3.0: "nvidia" yazınca NVIDIA bulunmuyordu (i/İ, ı/I) */
+  const f = q ? L.filter(x => nz(x.t + ' ' + (x.co || '') + ' ' + (x.sec || '')).indexOf(q) >= 0) : L.slice();
   const by = {puan: x => Math.max(x.sw || 0, x.lt || 0), swing: x => x.sw || 0, uzun: x => x.lt || 0, analist: x => isN(x.rec) ? -x.rec : -9, hedef: x => isN(x.up) ? x.up : -999}[k] || (x => 0);
   return k === 'puan' && !q ? f : f.sort((a, b) => by(b) - by(a));
 }
